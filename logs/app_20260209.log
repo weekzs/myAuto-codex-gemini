@@ -1,0 +1,20 @@
+2026-02-09 00:34:44,959 | INFO    | SubtitleSummarizer | Application started
+2026-02-09 00:37:45,754 | INFO    | SubtitleSummarizer | 应用程序已启动
+2026-02-09 00:39:12,266 | INFO    | SubtitleSummarizer | Sending request to API (text length: 5072 chars)
+2026-02-09 00:39:50,600 | INFO    | SubtitleSummarizer | Summary generated successfully (tokens: 4636)
+2026-02-09 00:39:50,602 | INFO    | SubtitleSummarizer | Summary saved to: D:\BaiduSyncdisk\learning\cursor\myGithub\myAuto\data\summaries\【罗翔】每年一度自我反思，以及我对5种行为准则的思考_哔哩哔哩_bilibili_BV1crBzBGEoR_字幕_summary_20260209_003950.md
+2026-02-09 00:57:21,918 | INFO    | SubtitleSummarizer | 应用程序已启动
+2026-02-09 12:38:24,003 | INFO    | SubtitleSummarizer | 应用程序已启动
+2026-02-09 12:38:42,337 | INFO    | SubtitleSummarizer | Using cached summary
+2026-02-09 12:38:42,341 | INFO    | SubtitleSummarizer | Summary saved to: D:\BaiduSyncdisk\learning\cursor\myGithub\myAuto\data\summaries\【罗翔】每年一度自我反思，以及我对5种行为准则的思考_哔哩哔哩_bilibili_BV1crBzBGEoR_字幕_summary_20260209_123842.md
+2026-02-09 14:31:30,521 | INFO    | SubtitleSummarizer | 应用程序已启动
+2026-02-09 16:22:04,224 | INFO    | SubtitleSummarizer | 应用程序已启动
+2026-02-09 16:22:35,833 | INFO    | SubtitleSummarizer | 应用程序已启动
+2026-02-09 16:26:45,613 | INFO    | SubtitleSummarizer | 应用程序已启动
+2026-02-09 16:58:48,972 | INFO    | SubtitleSummarizer | 应用程序已启动
+2026-02-09 16:59:51,442 | INFO    | SubtitleSummarizer | 应用程序已启动
+2026-02-09 17:00:51,168 | INFO    | SubtitleSummarizer | 应用程序已启动
+2026-02-09 17:01:08,304 | ERROR   | SubtitleSummarizer | Connection test failed: Connection error.
+2026-02-09 17:01:20,089 | ERROR   | SubtitleSummarizer | Connection test failed: Connection error.
+2026-02-09 17:02:17,239 | INFO    | SubtitleSummarizer | Using cached summary
+2026-02-09 17:02:17,243 | INFO    | SubtitleSummarizer | Summary saved to: D:\BaiduSyncdisk\learning\cursor\myGithub\myAuto\data\summaries\【罗翔】每年一度自我反思，以及我对5种行为准则的思考_哔哩哔哩_bilibili_BV1crBzBGEoR_字幕_summary_20260209_170217.md

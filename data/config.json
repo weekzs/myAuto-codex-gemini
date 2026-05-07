@@ -1,0 +1,87 @@
+{
+  "api_key": "ms-b6a49a5f-591b-409c-bdf6-c88f084f8824",
+  "api_base_url": "https://api-inference.modelscope.cn/v1",
+  "model": "Qwen/Qwen3.5-35B-A3B",
+  "temperature": 0.3,
+  "language": "zh-CN",
+  "chunk_size": 10000,
+  "auto_optimize_long_content": false,
+  "auto_chunk_summary": false,
+  "auto_continue_summary": false,
+  "continuation_rounds": 2,
+  "api_overload_retries": 2,
+  "api_overload_retry_delay": 2.0,
+  "save_chunk_summaries": false,
+  "output_dir": "E:\\output\\obsidian",
+  "audio_output_dir": "D:\\BaiduSyncdisk\\learning\\cursor\\myGithub\\myAuto\\data\\audio",
+  "subtitles_dir": "E:\\output\\字幕",
+  "images_dir": "E:\\output\\obsidian",
+  "auto_clean_audio": false,
+  "ffmpeg_path": "",
+  "enable_image_notes": true,
+  "video_quality": "480p",
+  "auto_clean_video": true,
+  "screenshot_format": "png",
+  "image_storage_mode": "beside_markdown",
+  "max_concurrent_ai": 2,
+  "note_detail_level": "detailed",
+  "output_format": "markdown",
+  "screenshot_count": "auto",
+  "enable_video_timestamps": true,
+  "ui_font_size": 15,
+  "ui_theme": "warm",
+  "main_split_ratio": 0.44798301486199577,
+  "use_custom_only": false,
+  "custom_prompt": "请将以下字幕生成一篇详细的学习笔记。\n\n要求：\n1. 提取所有重要知识点，结构清晰\n2. 使用 Markdown 格式，包含标题、列表、代码块\n3. 对重要概念添加 Q&A 帮助理解\n4. 如有代码或公式，完整保留并加注释\n\n文本内容：{text}",
+  "preset_prompt_key": "详细笔记（推荐）",
+  "extra_requirement": "",
+  "note_include_solutions": false,
+  "max_tokens": 8000,
+  "api_history": [
+    {
+      "url": "https://api.minimax.io/v1",
+      "model": "MiniMax-M2.7"
+    },
+    {
+      "url": "https://api-inference.modelscope.cn/v1",
+      "model": "Qwen/Qwen3.5-27B"
+    },
+    {
+      "url": "https://api-inference.modelscope.cn/v1",
+      "model": "Qwen/Qwen3.5-35B-A3B"
+    },
+    {
+      "url": "https://api.deepseek.com",
+      "model": "deepseek-chat"
+    },
+    {
+      "url": "https://api-inference.modelscope.cn/v1",
+      "model": "Qwen/Qwen3-Coder-480B-A35B-Instruct"
+    },
+    {
+      "url": "https://api-inference.modelscope.cn/v1",
+      "model": "deepseek-ai/DeepSeek-R1-Distill-Qwen-1.5B"
+    },
+    {
+      "url": "https://api-inference.modelscope.cn/v1",
+      "model": "Qwen/Qwen3-235B-A22B-Instruct-2507"
+    },
+    {
+      "url": "https://api-inference.modelscope.cn/v1",
+      "model": "deepseek-ai/DeepSeek-R1-0528"
+    },
+    {
+      "url": "https://api-inference.modelscope.cn/v1",
+      "model": "MiniMax/MiniMax-M2.5"
+    },
+    {
+      "url": "https://api-inference.modelscope.cn/v1",
+      "model": "ZhipuAI/GLM-5"
+    }
+  ],
+  "api_timeout": 120,
+  "license_code": "476b2f11ad0594f9c18e3f3d72a8fdb9eee5aab53c03e987e0bd62053216ad27:myAuto-notes-v6.0:91398e71fc34d496ee33cbd9faa64faa8bde52c89dcc40edc6e3f945e7ca9627",
+  "first_launch_time": 1771990261.0958807,
+  "_trial_sig": "77868878518a5d06bd54943c7754d7409b6087b0bc776a26a813c612c525ef72",
+  "_trial_used_sig": "3ff99b65d0312ad96d757154615ec0ead381c068c1711334b1a6eabe0094bfbc"
+}
