@@ -9,6 +9,7 @@
 ## User-Facing Reference
 
 - `../README.md` - setup, usage, packaging, troubleshooting
+- `COOKIE_AUTH_GUIDE.md` - YouTube/B站 manual Cookie setup guide with screenshots
 - `archive/USER_MANUAL.md` - older extended manual, kept for reference
 
 ## Archive
@@ -34,4 +35,4 @@ The active codebase is a single PyQt6 desktop app centered on:
 - Prefer updating core docs instead of adding one-off root markdown files
 - Move historical notes to `docs/archive/` instead of keeping them in the project root
 
-Last updated: 2026-03-26
+Last updated: 2026-05-07

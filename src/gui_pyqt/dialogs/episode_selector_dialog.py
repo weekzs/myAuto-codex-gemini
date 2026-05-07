@@ -43,7 +43,7 @@ class EpisodeSelectorDialog(QDialog):
         self._preselected = set(preselected or [])
         self._checkboxes: dict[int, QCheckBox] = {}  # index -> checkbox
 
-        self.setWindowTitle(f"选择集数 — {playlist_title}")
+        self.setWindowTitle(f"选择分集 — {playlist_title}")
         self.setModal(True)
         self.setMinimumSize(520, 520)
         self.resize(560, 600)
@@ -64,7 +64,7 @@ class EpisodeSelectorDialog(QDialog):
         title_lbl.setStyleSheet("font-weight: bold; font-size: 13px;")
         root.addWidget(title_lbl)
 
-        count_lbl = QLabel(f"共 {len(self.entries)} 集，勾选需要生成笔记的集数：")
+        count_lbl = QLabel(f"共 {len(self.entries)} 集，勾选需要生成笔记的分集：")
         count_lbl.setStyleSheet("color: #666;")
         root.addWidget(count_lbl)
 
@@ -85,7 +85,7 @@ class EpisodeSelectorDialog(QDialog):
         quick_row.addWidget(none_btn)
 
         # 范围输入
-        range_lbl = QLabel("快速输入集数：")
+        range_lbl = QLabel("快速输入分集：")
         quick_row.addWidget(range_lbl)
 
         self.range_edit = QLineEdit()

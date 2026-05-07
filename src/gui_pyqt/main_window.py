@@ -90,6 +90,11 @@ class MainWindow(QMainWindow):
         "暖白灰": "warm",
         "森绿专业": "forest",
     }
+    ONLINE_URL_PLACEHOLDER = "粘贴 B站 / YouTube 视频链接"
+    ONLINE_COOKIE_HINT = (
+        "需要登录态或遇到风控、解析失败时，可到 设置 -> 下载认证，"
+        "选择对应站点后粘贴 Cookie。"
+    )
 
     # Signals for cross-thread probe callbacks
     _probe_result_signal = pyqtSignal(list, str)
@@ -105,6 +110,7 @@ class MainWindow(QMainWindow):
         self.downloader = BiliDownloader(
             output_dir=str(self.settings.audio_dir),
             ffmpeg_path=self._resolve_ffmpeg(),
+            settings=self.settings,
         )
         self.screenshotter = VideoScreenshotter(ffmpeg_path=self._resolve_ffmpeg())
 
@@ -328,7 +334,7 @@ class MainWindow(QMainWindow):
 
         self.mode_buttons = []
         modes = [
-            ("B站链接", "输入B站视频链接，自动下载并生成笔记"),
+            ("在线链接", "粘贴 B站 / YouTube 视频链接，自动获取内容并生成笔记"),
             ("本地字幕", "选择本地字幕文件(.srt/.txt/.vtt)"),
             ("本地视频", "选择本地视频文件，自动转写并生成笔记"),
         ]
@@ -356,23 +362,22 @@ class MainWindow(QMainWindow):
         layout.setContentsMargins(16, 14, 16, 14)
         layout.setSpacing(10)
 
-        # ── Bili URL input ──
+        # ── Online URL input ──
         self.bili_widget = QWidget()
         bili_layout = QVBoxLayout(self.bili_widget)
         bili_layout.setContentsMargins(0, 0, 0, 0)
         bili_layout.setSpacing(6)
 
-        bili_label = QLabel("B站视频链接")
-        bili_label.setObjectName("sectionTitle")
-        bili_layout.addWidget(bili_label)
+        self.online_url_label = QLabel("在线视频链接")
+        self.online_url_label.setObjectName("sectionTitle")
+        bili_layout.addWidget(self.online_url_label)
 
         url_row = QHBoxLayout()
+        url_row.setSpacing(6)
         self.url_entry = QLineEdit()
-        self.url_entry.setPlaceholderText(
-            "粘贴B站视频链接，如 https://www.bilibili.com/video/BVxxxxxx"
-        )
+        self.url_entry.setPlaceholderText(self.ONLINE_URL_PLACEHOLDER)
         self.url_entry.setMinimumHeight(38)
-        url_row.addWidget(self.url_entry)
+        url_row.addWidget(self.url_entry, 1)
 
         paste_btn = QPushButton("粘贴")
         paste_btn.setObjectName("quickButton")
@@ -380,33 +385,44 @@ class MainWindow(QMainWindow):
         paste_btn.clicked.connect(self._paste_url)
         url_row.addWidget(paste_btn)
 
-        bili_layout.addLayout(url_row)
+        scope_label = QLabel("处理范围：")
+        scope_label.setObjectName("hintLabel")
+        url_row.addWidget(scope_label)
 
-        # Scope selector
-        scope_row = QHBoxLayout()
-        scope_label = QLabel("下载范围：")
-        scope_row.addWidget(scope_label)
         self.scope_combo = QComboBox()
         self.scope_combo.addItems(["仅当前单集", "智能识别", "全部分集", "自定义选集"])
-        self.scope_combo.setMaximumWidth(160)
+        self.scope_combo.setMinimumHeight(38)
+        self.scope_combo.setMaximumWidth(150)
         self._style_combo_box(self.scope_combo)
         self.scope_combo.currentTextChanged.connect(self._on_scope_changed)
-        scope_row.addWidget(self.scope_combo)
+        url_row.addWidget(self.scope_combo)
 
-        self.select_episodes_btn = QPushButton("选择集数")
+        bili_layout.addLayout(url_row)
+
+        self.episode_select_widget = QWidget()
+        episode_select_layout = QHBoxLayout(self.episode_select_widget)
+        episode_select_layout.setContentsMargins(0, 0, 0, 0)
+        episode_select_layout.setSpacing(6)
+
+        self.select_episodes_btn = QPushButton("选择分集")
         self.select_episodes_btn.setObjectName("quickButton")
         self.select_episodes_btn.setMinimumWidth(80)
-        self.select_episodes_btn.setVisible(False)
         self.select_episodes_btn.clicked.connect(self._on_select_episodes)
-        scope_row.addWidget(self.select_episodes_btn)
+        episode_select_layout.addWidget(self.select_episodes_btn)
 
         self.selected_episodes_label = QLabel("")
         self.selected_episodes_label.setObjectName("hintLabel")
-        self.selected_episodes_label.setVisible(False)
-        scope_row.addWidget(self.selected_episodes_label)
+        episode_select_layout.addWidget(self.selected_episodes_label)
 
-        scope_row.addStretch()
-        bili_layout.addLayout(scope_row)
+        episode_select_layout.addStretch()
+        self.episode_select_widget.setVisible(False)
+        bili_layout.addWidget(self.episode_select_widget)
+
+        self.online_cookie_hint_label = QLabel("")
+        self.online_cookie_hint_label.setObjectName("hintLabel")
+        self.online_cookie_hint_label.setWordWrap(True)
+        bili_layout.addWidget(self.online_cookie_hint_label)
+        self.online_cookie_hint_label.setText(self.ONLINE_COOKIE_HINT)
 
         layout.addWidget(self.bili_widget)
 
@@ -729,6 +745,7 @@ class MainWindow(QMainWindow):
         self.downloader = BiliDownloader(
             output_dir=str(self.settings.audio_dir),
             ffmpeg_path=self._resolve_ffmpeg(),
+            settings=self.settings,
         )
         self.screenshotter = VideoScreenshotter(ffmpeg_path=self._resolve_ffmpeg())
         self.controller.summarizer = self.summarizer
@@ -759,25 +776,24 @@ class MainWindow(QMainWindow):
             self.url_entry.setText(text)
 
     def _on_scope_changed(self, scope_text):
-        """当下载范围切换时，控制'选择集数'按钮的显示"""
+        """当处理范围切换时，控制'选择分集'按钮的显示"""
         is_custom = scope_text == "自定义选集"
-        self.select_episodes_btn.setVisible(is_custom)
-        self.selected_episodes_label.setVisible(is_custom)
+        self.episode_select_widget.setVisible(is_custom)
         if not is_custom:
-            # 切换走时清空已选集数
+            # 切换走时清空已选分集
             self._selected_episode_indices = []
             self.selected_episodes_label.setText("")
 
     def _on_select_episodes(self):
-        """弹出集数选择对话框，先探测合集信息"""
+        """弹出分集选择对话框，先探测列表信息"""
         url = self.url_entry.text().strip()
         if not url:
-            QMessageBox.warning(self, "提示", "请先输入B站视频链接")
+            QMessageBox.warning(self, "提示", "请先输入在线视频链接")
             return
 
         self.select_episodes_btn.setEnabled(False)
         self.select_episodes_btn.setText("探测中...")
-        self.append_log("正在探测合集信息，请稍候...")
+        self.append_log("正在探测分集/列表信息，请稍候...")
 
         import threading
 
@@ -799,13 +815,13 @@ class MainWindow(QMainWindow):
     def _on_probe_result(self, entries, playlist_title):
         """探测结果回调（主线程）"""
         self.select_episodes_btn.setEnabled(True)
-        self.select_episodes_btn.setText("选择集数")
+        self.select_episodes_btn.setText("选择分集")
 
         if not entries:
-            QMessageBox.warning(self, "提示", "未检测到分集信息，该链接可能是单集视频")
+            QMessageBox.warning(self, "提示", "未检测到分集/列表信息，该链接可能是单个视频")
             return
 
-        # 弹出集数选择对话框
+        # 弹出分集选择对话框
         dlg = EpisodeSelectorDialog(
             self,
             entries=entries,
@@ -816,7 +832,7 @@ class MainWindow(QMainWindow):
             self._selected_episode_indices = dlg.get_selected_indices()
             count = len(self._selected_episode_indices)
             if count == 0:
-                self.selected_episodes_label.setText("未选择任何集数")
+                self.selected_episodes_label.setText("未选择任何分集")
             else:
                 indices_str = ",".join(str(i) for i in self._selected_episode_indices)
                 self.selected_episodes_label.setText(f"已选 {count} 集: {indices_str}")
@@ -824,8 +840,8 @@ class MainWindow(QMainWindow):
     def _on_probe_error(self, error_msg):
         """探测失败回调（主线程）"""
         self.select_episodes_btn.setEnabled(True)
-        self.select_episodes_btn.setText("选择集数")
-        QMessageBox.critical(self, "探测失败", f"无法获取合集信息:\n{error_msg}")
+        self.select_episodes_btn.setText("选择分集")
+        QMessageBox.critical(self, "探测失败", f"无法获取分集/列表信息:\n{error_msg}")
         self.append_log(f"探测失败: {error_msg}")
 
     def _format_file_list(self, files, max_display=3):
@@ -912,7 +928,7 @@ class MainWindow(QMainWindow):
         if self._current_mode == self.MODE_BILI:
             url = self.url_entry.text().strip()
             if not url:
-                QMessageBox.warning(self, "提示", "请输入B站视频链接")
+                QMessageBox.warning(self, "提示", "请输入在线视频链接")
                 return
             scope = self.scope_combo.currentText()
 
@@ -920,7 +936,7 @@ class MainWindow(QMainWindow):
                 selected = getattr(self, "_selected_episode_indices", [])
                 if not selected:
                     QMessageBox.warning(
-                        self, "提示", "请先点击【选择集数】选择要处理的分集"
+                        self, "提示", "请先点击【选择分集】选择要处理的分集"
                     )
                     return
                 self._worker = ProcessingWorker(

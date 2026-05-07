@@ -49,11 +49,25 @@ class BiliDownloader:
         "mid",
         "plat_id",
     }
+    COOKIE_SITE_PRESETS = {
+        "youtube": {
+            "domains": ("youtube.com", "youtu.be"),
+        },
+        "bilibili": {
+            "domains": ("bilibili.com", "b23.tv"),
+        },
+    }
 
-    def __init__(self, output_dir: str = "data/audio", ffmpeg_path: str = ""):
+    def __init__(
+        self,
+        output_dir: str = "data/audio",
+        ffmpeg_path: str = "",
+        settings=None,
+    ):
         self.output_dir = Path(output_dir)
         self.output_dir.mkdir(parents=True, exist_ok=True)
         self.ffmpeg_path = ffmpeg_path
+        self.settings = settings
         self.video_dir = Path(output_dir).parent / "video"
         self.video_dir.mkdir(parents=True, exist_ok=True)
         self.logger = logging.getLogger(__name__)
@@ -105,7 +119,7 @@ class BiliDownloader:
             )
         )
 
-    def _build_ydl_opts(self, **overrides) -> dict:
+    def _build_ydl_opts(self, source_url: str = "", **overrides) -> dict:
         """Build shared yt-dlp options for Bilibili probes and downloads."""
         opts = {
             "quiet": True,
@@ -118,7 +132,111 @@ class BiliDownloader:
         for key, value in overrides.items():
             if value is not None:
                 opts[key] = value
+        self._apply_cookie_options(opts, source_url=source_url)
         return opts
+
+    def _settings_get(self, key: str, default=None):
+        if self.settings is None:
+            return default
+        getter = getattr(self.settings, "get", None)
+        if callable(getter):
+            return getter(key, default)
+        return getattr(self.settings, key, default)
+
+    def _apply_cookie_options(self, opts: dict, source_url: str = ""):
+        cookie = self._cookie_for_url(source_url)
+        if cookie:
+            headers = dict(opts.get("http_headers") or {})
+            headers["Cookie"] = cookie
+            opts["http_headers"] = headers
+
+    def _apply_cookie_header(self, headers: dict, source_url: str) -> dict:
+        headers = dict(headers or {})
+        cookie = self._cookie_for_url(source_url)
+        if cookie:
+            headers["Cookie"] = cookie
+        return headers
+
+    def _cookie_site_presets(self) -> dict:
+        presets = getattr(self.settings, "COOKIE_SITE_PRESETS", None)
+        return presets if isinstance(presets, dict) else self.COOKIE_SITE_PRESETS
+
+    def _cookie_for_url(self, source_url: str) -> str:
+        if not source_url:
+            return ""
+
+        host = urlparse(source_url).netloc.lower()
+        if not host:
+            return ""
+        host = host.split("@")[-1].split(":")[0]
+
+        site_cookies = self._settings_get("yt_dlp_site_cookies", {})
+        if not isinstance(site_cookies, dict):
+            site_cookies = {}
+
+        for site_key, preset in self._cookie_site_presets().items():
+            domains = preset.get("domains", ()) if isinstance(preset, dict) else ()
+            if self._host_matches_domains(host, domains):
+                cookie = self._normalize_cookie_header(site_cookies.get(site_key, ""))
+                return cookie or self._legacy_cookie_for_url(source_url)
+
+        return self._legacy_cookie_for_url(source_url)
+
+    def _legacy_cookie_for_url(self, source_url: str) -> str:
+        mode = str(self._settings_get("yt_dlp_cookie_mode", "none") or "none")
+        if mode.strip().lower() != "manual":
+            return ""
+        if not self._legacy_cookie_applies(source_url):
+            return ""
+        return self._normalize_cookie_header(self._settings_get("yt_dlp_cookie_raw", ""))
+
+    @staticmethod
+    def _normalize_cookie_header(value: str) -> str:
+        text = str(value or "").strip()
+        if not text:
+            return ""
+
+        lines = [line.strip() for line in text.splitlines() if line.strip()]
+        for line in lines:
+            if line.lower().startswith("cookie:"):
+                return line.split(":", 1)[1].strip()
+
+        if len(lines) > 1:
+            return "; ".join(lines)
+        return text
+
+    @staticmethod
+    def _host_matches_domains(host: str, domains) -> bool:
+        normalized = [
+            str(domain or "").strip().lower().lstrip(".")
+            for domain in domains
+            if str(domain or "").strip()
+        ]
+        return any(
+            host == domain or host.endswith(f".{domain}") for domain in normalized
+        )
+
+    def _legacy_cookie_applies(self, source_url: str) -> bool:
+        if not source_url:
+            return False
+
+        host = urlparse(source_url).netloc.lower()
+        if not host:
+            return False
+        host = host.split("@")[-1].split(":")[0]
+
+        raw_domains = str(
+            self._settings_get("yt_dlp_cookie_domains", "youtube.com,youtu.be") or ""
+        )
+        domains = [
+            item.strip().lower().lstrip(".")
+            for item in re.split(r"[,;\s]+", raw_domains)
+            if item.strip()
+        ]
+        if not domains:
+            domains = ["youtube.com", "youtu.be"]
+
+        return self._host_matches_domains(host, domains)
 
     @staticmethod
     def _extract_bvid(value: str) -> str:
@@ -131,7 +249,7 @@ class BiliDownloader:
         if not bvid or requests is None:
             return {}
         api_url = f"https://api.bilibili.com/x/web-interface/view?bvid={bvid}"
-        headers = dict(self.DEFAULT_HEADERS)
+        headers = self._apply_cookie_header(self.DEFAULT_HEADERS, api_url)
         headers["Referer"] = f"https://www.bilibili.com/video/{bvid}/"
         response = requests.get(api_url, headers=headers, timeout=20)
         response.raise_for_status()
@@ -271,8 +389,21 @@ class BiliDownloader:
         return expanded
 
     def _friendly_download_error(self, error: Exception) -> RuntimeError:
-        message = str(error)
+        message = self._strip_ansi(str(error))
         lower = message.lower()
+        if (
+            "sign in to confirm" in lower
+            or "not a bot" in lower
+            or "cookies-from-browser" in lower
+            or "use --cookies" in lower
+            or "cookie database" in lower
+        ):
+            return RuntimeError(
+                "yt-dlp 需要登录态 Cookie 才能访问该视频。请到【设置 → 下载认证】中选择"
+                "对应站点，从浏览器 F12 网络请求里复制 Cookie 请求头后保存；"
+                "如果仍失败，请重新刷新 YouTube 页面并复制新的 Cookie。原始错误: "
+                + message
+            )
         if "failed to extract play info" in lower:
             return RuntimeError(
                 "B站解析失败：当前 yt-dlp 版本可能已过期。请确认已安装 requirements.txt "
@@ -281,10 +412,14 @@ class BiliDownloader:
         if "http error 412" in lower or "precondition failed" in lower:
             return RuntimeError(
                 "B站拒绝了本次请求(HTTP 412)。程序已自动移除 spm_id_from/vd_source "
-                "等追踪参数并设置浏览器请求头；如果仍失败，通常需要登录态 cookies 或等待 "
-                "B站风控恢复。"
+                "等追踪参数并设置浏览器请求头；如果仍失败，请到【设置 → 下载认证】中选择"
+                "“B站”，粘贴浏览器 Request Headers 里的 Cookie 后重试。"
             )
         return RuntimeError(message)
+
+    @staticmethod
+    def _strip_ansi(message: str) -> str:
+        return re.sub(r"\x1b\[[0-9;]*m", "", message or "")
 
     def _build_progress_hook(self, progress_hook=None):
         def _hook(data):
@@ -322,7 +457,7 @@ class BiliDownloader:
         try:
             self._ensure_not_cancelled()
             clean_url = self.normalize_bilibili_url(url, keep_page=True)
-            opts = self._build_ydl_opts(noplaylist=noplaylist)
+            opts = self._build_ydl_opts(source_url=clean_url, noplaylist=noplaylist)
             with yt_dlp.YoutubeDL(opts) as ydl:
                 info = ydl.extract_info(clean_url, download=False)
                 # 在 with 块内将惰性 entries 物化为 list，避免 ydl 关闭后无法求值
@@ -414,6 +549,7 @@ class BiliDownloader:
             self._ensure_not_cancelled()
             clean_url = self.normalize_bilibili_url(url, keep_page=True)
             extract_opts = self._build_ydl_opts(
+                source_url=clean_url,
                 playlist_items=playlist_items,
                 noplaylist=noplaylist,
             )
@@ -463,6 +599,7 @@ class BiliDownloader:
         # 批量下载需要下载的
         if to_download_urls:
             ydl_opts = self._build_ydl_opts(
+                source_url=url,
                 format="worstaudio/worst",
                 outtmpl=str(self.output_dir / "%(title)s.%(ext)s"),
                 noplaylist=True,
@@ -619,6 +756,7 @@ class BiliDownloader:
             self._ensure_not_cancelled()
             clean_url = self.normalize_bilibili_url(url, keep_page=True)
             extract_opts = self._build_ydl_opts(
+                source_url=clean_url,
                 playlist_items=playlist_items,
                 noplaylist=noplaylist,
             )
@@ -668,6 +806,7 @@ class BiliDownloader:
         # 批量下载需要下载的
         if to_download_urls:
             ydl_opts = self._build_ydl_opts(
+                source_url=url,
                 format=f"bestvideo[height<={height}]+bestaudio/best[height<={height}]",
                 outtmpl=str(self.video_dir / "%(title)s.%(ext)s"),
                 merge_output_format="mp4",

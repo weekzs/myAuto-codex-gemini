@@ -10,6 +10,7 @@ LingYi Notes is now a single PyQt6 desktop application focused on video-to-notes
 - Local subtitle batch processing
 - Local video batch processing with ASR
 - Plain-text notes and image notes with screenshots
+- Site-specific manual Cookie auth for YouTube and Bilibili
 - Long-content chunking, continuation, and auto optimization
 - Offline license activation and packaged Windows release
 
@@ -70,11 +71,11 @@ Outputs:
 
 ### Input Modes
 
-- `B站链接`: download and summarize from a Bilibili URL
+- `在线链接`: download and summarize from Bilibili or YouTube URLs
 - `本地字幕`: summarize existing `.srt`, `.txt`, or `.vtt` files
 - `本地视频`: transcribe local videos first, then summarize
 
-### Download Scope
+### Processing Scope
 
 - `仅当前单集`: only the current video
 - `智能识别`: use current logic to decide single video vs playlist
@@ -88,6 +89,12 @@ Outputs:
 - Extra custom instructions
 - Optional solution-step output for math/problem-solving videos
 - Optional image-note mode with screenshots
+
+### Download Auth
+
+- Manual Cookie setup from `Settings -> 下载认证`
+- Site dropdown for `YouTube` and `B站`
+- Cookie is sent only to the matching site domain
 
 ### Long Content Strategy
 
@@ -149,9 +156,17 @@ Recent UI updates include:
 - verify API base URL, for example `https://api.deepseek.com`
 - test the connection from the settings dialog directly
 
+### YouTube or Bilibili requires login
+
+- open `Settings -> 下载认证`
+- choose `YouTube` or `B站` from the site dropdown
+- paste the complete browser `Request Headers -> Cookie`
+- see `docs/COOKIE_AUTH_GUIDE.md` for the screenshot guide
+
 ## Docs
 
 - `docs/README.md`
+- `docs/COOKIE_AUTH_GUIDE.md`
 - `docs/PROJECT_STATUS.md`
 - `docs/CHANGELOG.md`
 - `docs/ARCHITECTURE.md`

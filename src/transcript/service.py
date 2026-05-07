@@ -286,16 +286,22 @@ class TranscriptService:
         clean_url = self.downloader.normalize_bilibili_url(url, keep_page=True)
         if hasattr(self.downloader, "_build_ydl_opts"):
             opts = self.downloader._build_ydl_opts(
+                source_url=clean_url,
                 noplaylist=noplaylist,
                 playlist_items=playlist_items,
             )
         else:
             opts = {"quiet": True, "no_warnings": True}
-        with yt_dlp.YoutubeDL(opts) as ydl:
-            info = ydl.extract_info(clean_url, download=False)
-            if isinstance(info, dict) and info.get("entries") is not None:
-                info["entries"] = list(info["entries"])
-            return info or {}
+        try:
+            with yt_dlp.YoutubeDL(opts) as ydl:
+                info = ydl.extract_info(clean_url, download=False)
+                if isinstance(info, dict) and info.get("entries") is not None:
+                    info["entries"] = list(info["entries"])
+                return info or {}
+        except Exception as exc:
+            if hasattr(self.downloader, "_friendly_download_error"):
+                raise self.downloader._friendly_download_error(exc) from exc
+            raise
 
     @staticmethod
     def _select_first_info_entry(info: dict) -> dict:

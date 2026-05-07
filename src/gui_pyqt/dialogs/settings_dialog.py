@@ -24,6 +24,7 @@ from PyQt6.QtCore import Qt, pyqtSignal
 from PyQt6.QtGui import QFont
 from pathlib import Path
 from src.config.prompts import COMMON_PROMPTS
+from src.config.settings import Settings
 
 
 class SettingsDialog(QDialog):
@@ -35,6 +36,11 @@ class SettingsDialog(QDialog):
         "暖白灰": "warm",
         "森绿专业": "forest",
     }
+    COOKIE_SITE_PRESETS = Settings.COOKIE_SITE_PRESETS
+    COOKIE_SITE_LABELS = {
+        preset["label"]: site_key
+        for site_key, preset in COOKIE_SITE_PRESETS.items()
+    }
     COMBO_ARROW_ICON = (
         Path(__file__).resolve().parents[1] / "styles" / "chevron-down.svg"
     )
@@ -42,6 +48,8 @@ class SettingsDialog(QDialog):
     def __init__(self, parent, settings):
         super().__init__(parent)
         self.settings = settings
+        self._cookie_site_values = {}
+        self._current_cookie_site = None
 
         self.setWindowTitle("设置")
         self.setModal(True)
@@ -104,6 +112,7 @@ class SettingsDialog(QDialog):
         self.tabs.addTab(self._create_api_tab(), "AI 服务")
         self.tabs.addTab(self._create_prompt_tab(), "笔记风格")
         self.tabs.addTab(self._create_path_tab(), "文件目录")
+        self.tabs.addTab(self._create_download_auth_tab(), "下载认证")
         self.tabs.addTab(self._create_advanced_tab(), "高级选项")
         layout.addWidget(self.tabs, 1)
 
@@ -329,6 +338,55 @@ class SettingsDialog(QDialog):
         layout.addStretch()
         return widget
 
+    # ── Download Auth Tab ───────────────────────────────────
+
+    def _create_download_auth_tab(self):
+        widget = QWidget()
+        layout = QVBoxLayout(widget)
+        layout.setContentsMargins(12, 12, 12, 12)
+        layout.setSpacing(10)
+
+        form = QFormLayout()
+        form.setLabelAlignment(
+            Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
+        )
+        form.setFormAlignment(Qt.AlignmentFlag.AlignTop)
+        form.setHorizontalSpacing(12)
+        form.setVerticalSpacing(10)
+
+        self.cookie_site_combo = QComboBox()
+        self.cookie_site_combo.addItems(list(self.COOKIE_SITE_LABELS.keys()))
+        self.cookie_site_combo.setMinimumWidth(220)
+        self.cookie_site_combo.setMinimumHeight(32)
+        self._style_combo_box(self.cookie_site_combo)
+        self.cookie_site_combo.currentTextChanged.connect(self._on_cookie_site_changed)
+        form.addRow("站点", self.cookie_site_combo)
+
+        self.site_cookie_entry = QLineEdit()
+        self.site_cookie_entry.setEchoMode(QLineEdit.EchoMode.Password)
+        self.site_cookie_entry.setMinimumHeight(32)
+        self.site_cookie_entry.setClearButtonEnabled(True)
+        form.addRow("Cookie", self.site_cookie_entry)
+
+        self.show_site_cookie_check = QCheckBox("显示 Cookie")
+        self.show_site_cookie_check.toggled.connect(
+            self._on_show_site_cookie_toggled
+        )
+        form.addRow("", self.show_site_cookie_check)
+
+        layout.addLayout(form)
+
+        hint = QLabel(
+            ""
+        )
+        self.cookie_hint_label = hint
+        self.cookie_hint_label.setObjectName("hintLabel")
+        self.cookie_hint_label.setWordWrap(True)
+        layout.addWidget(self.cookie_hint_label)
+
+        layout.addStretch()
+        return widget
+
     # ── Advanced Tab ────────────────────────────────────────
 
     def _create_advanced_tab(self):
@@ -469,6 +527,17 @@ class SettingsDialog(QDialog):
         self.output_dir_entry.setText(str(self.settings.output_dir))
         self.subtitles_dir_entry.setText(str(self.settings.subtitles_dir))
 
+        # Download auth tab
+        self._cookie_site_values = self._normalized_site_cookie_values(
+            self.settings.get("yt_dlp_site_cookies", {})
+        )
+        default_site_label = self.COOKIE_SITE_PRESETS["youtube"]["label"]
+        self.cookie_site_combo.blockSignals(True)
+        self.cookie_site_combo.setCurrentText(default_site_label)
+        self.cookie_site_combo.blockSignals(False)
+        self._current_cookie_site = "youtube"
+        self._load_cookie_site("youtube")
+
         # Advanced tab
         current_theme = self.settings.get("ui_theme", "normal")
         theme_label = next(
@@ -527,6 +596,42 @@ class SettingsDialog(QDialog):
         matched = next((h for h in api_history if h.get("url") == url), None)
         if matched and matched.get("model"):
             self.model_combo.setCurrentText(matched["model"])
+
+    def _normalized_site_cookie_values(self, values):
+        values = values if isinstance(values, dict) else {}
+        return {
+            site_key: str(values.get(site_key, "") or "")
+            for site_key in self.COOKIE_SITE_PRESETS
+        }
+
+    def _selected_cookie_site(self):
+        return self.COOKIE_SITE_LABELS.get(
+            self.cookie_site_combo.currentText(), "youtube"
+        )
+
+    def _store_current_cookie_site(self):
+        if self._current_cookie_site:
+            self._cookie_site_values[self._current_cookie_site] = (
+                self.site_cookie_entry.text().strip()
+            )
+
+    def _load_cookie_site(self, site_key: str):
+        preset = self.COOKIE_SITE_PRESETS.get(site_key, {})
+        self.site_cookie_entry.setPlaceholderText(
+            preset.get("placeholder", "粘贴 Request Headers 中的 Cookie")
+        )
+        self.site_cookie_entry.setText(self._cookie_site_values.get(site_key, ""))
+        self.cookie_hint_label.setText(preset.get("hint", ""))
+
+    def _on_cookie_site_changed(self, *_args):
+        self._store_current_cookie_site()
+        self._current_cookie_site = self._selected_cookie_site()
+        self._load_cookie_site(self._current_cookie_site)
+
+    def _on_show_site_cookie_toggled(self, checked: bool):
+        self.site_cookie_entry.setEchoMode(
+            QLineEdit.EchoMode.Normal if checked else QLineEdit.EchoMode.Password
+        )
 
     def _browse_output_dir(self):
         path = QFileDialog.getExistingDirectory(
@@ -651,6 +756,13 @@ class SettingsDialog(QDialog):
         # Paths
         self.settings.set_output_dir(self.output_dir_entry.text().strip())
         self.settings.set_subtitles_dir(self.subtitles_dir_entry.text().strip())
+
+        # Download auth
+        self._store_current_cookie_site()
+        self.settings.set(
+            "yt_dlp_site_cookies",
+            self._normalized_site_cookie_values(self._cookie_site_values),
+        )
 
         # Advanced
         self.settings.set(

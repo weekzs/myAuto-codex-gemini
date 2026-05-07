@@ -15,6 +15,36 @@ class Settings:
 
     APP_NAME = "凌一笔记"
     APP_VERSION = "6.1.0"
+    COOKIE_SITE_PRESETS = {
+        "youtube": {
+            "label": "YouTube",
+            "domains": ("youtube.com", "youtu.be"),
+            "hint": (
+                "登录 YouTube 后，按 F12 打开 Network，刷新页面，"
+                "从 watch 或 youtubei 请求的 Request Headers 中复制 Cookie。"
+            ),
+            "placeholder": "粘贴 YouTube 请求头里的 Cookie",
+        },
+        "bilibili": {
+            "label": "B站",
+            "domains": ("bilibili.com", "b23.tv"),
+            "hint": (
+                "登录 B站 后，按 F12 打开 Network，刷新视频页，"
+                "从 www.bilibili.com 或 api.bilibili.com 请求的 Request Headers 中复制 Cookie。"
+            ),
+            "placeholder": "粘贴 B站 请求头里的 Cookie",
+        },
+    }
+    DEPRECATED_COOKIE_KEYS = (
+        "yt_dlp_cookie_mode",
+        "yt_dlp_cookie_raw",
+        "yt_dlp_cookie_domains",
+        "yt_dlp_cookie_browser",
+        "yt_dlp_cookie_profile",
+        "yt_dlp_cookie_file",
+        "yt_dlp_cookie_keyring",
+        "yt_dlp_cookie_container",
+    )
 
     def __init__(self):
         """Initialize settings."""
@@ -86,10 +116,12 @@ class Settings:
             "note_include_solutions": True,  # 是否在笔记中生成完整解题过程（数学/解题类视频）
             "max_tokens": 0,  # 0 means automatic token budgeting
             "api_history": [],  # 保存的 API 配置历史 [{"url": "...", "model": "..."}]
+            "yt_dlp_site_cookies": self._empty_site_cookies(),
         }
 
         # Load saved config
         self._load()
+        self._normalize_cookie_settings()
 
         # Environment variables override (highest priority)
         self._load_env()
@@ -111,6 +143,36 @@ class Settings:
             except Exception:
                 pass
 
+    @classmethod
+    def _empty_site_cookies(cls):
+        return {site_key: "" for site_key in cls.COOKIE_SITE_PRESETS}
+
+    def _normalize_cookie_settings(self):
+        """Normalize site-cookie storage and migrate older single-cookie settings."""
+        saved_site_cookies = self._config.get("yt_dlp_site_cookies", {})
+        if not isinstance(saved_site_cookies, dict):
+            saved_site_cookies = {}
+
+        site_cookies = self._empty_site_cookies()
+        for site_key in site_cookies:
+            site_cookies[site_key] = str(saved_site_cookies.get(site_key, "") or "")
+
+        legacy_cookie = str(self._config.get("yt_dlp_cookie_raw", "") or "").strip()
+        if legacy_cookie:
+            legacy_domains = str(self._config.get("yt_dlp_cookie_domains", "") or "")
+            legacy_domains = legacy_domains.lower()
+            target_site = (
+                "bilibili"
+                if "bilibili.com" in legacy_domains or "b23.tv" in legacy_domains
+                else "youtube"
+            )
+            if not site_cookies.get(target_site):
+                site_cookies[target_site] = legacy_cookie
+
+        self._config["yt_dlp_site_cookies"] = site_cookies
+        for key in self.DEPRECATED_COOKIE_KEYS:
+            self._config.pop(key, None)
+
     def _load_env(self):
         """Load from environment variables (only fill empty values, don't override user config)."""
         env_map = {
@@ -126,6 +188,7 @@ class Settings:
     def save(self):
         """Save config to file."""
         try:
+            self._normalize_cookie_settings()
             with open(self.config_file, "w", encoding="utf-8") as f:
                 json.dump(self._config, f, indent=2, ensure_ascii=False)
         except Exception as e:
