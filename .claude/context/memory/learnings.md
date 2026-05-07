@@ -1,0 +1,5 @@
+# Learnings
+
+- PyQt Bilibili collection probing should keep network parsing in the downloader/service layer. The main window can continue to run probing on a background thread and return to the UI through Qt signals, while `VideoProcessController` consumes the normalized playlist shape. This keeps the UI thread responsive and avoids duplicating Bilibili URL cleanup logic in widgets.
+- For PyQt image-note generation, keep ffmpeg screenshot work in the service layer and pass failure summaries through the existing log callback. When processing one selected Bilibili item from a UGC collection, video download must pass `noplaylist=True`; otherwise collection fallback can fetch a different episode than the subtitles and all screenshot timestamps may miss.
+- PyQt QSS should not style every `QTextEdit` as the dark runtime log. Scope the dark terminal look to `QTextEdit#logBox`, keep generic `QTextEdit` light for settings forms, and explicitly set `QDialog` / `QMessageBox` backgrounds so Windows native palettes do not show black dialog gutters.

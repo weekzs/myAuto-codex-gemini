@@ -1,0 +1,23 @@
+# 凌一开发 v6.0 - Dependencies (PyQt6 版本)
+
+# GUI Framework
+PyQt6==6.6.1
+
+# Core
+openai==1.12.0
+python-dotenv==1.0.1
+pillow==10.2.0
+
+# Security
+cryptography==42.0.5
+keyring==25.0.0
+
+# B站音频下载
+yt-dlp==2026.3.17
+
+# BcutASR 语音识别
+requests==2.31.0
+
+# 工具
+pyperclip==1.8.2
+pyyaml==6.0.3

@@ -1,0 +1,1106 @@
+"""
+Main application window for LingYi Notes v6 (PyQt6).
+Single-column card-flow layout, warm soft theme.
+No database dependency — pure file-system output.
+"""
+
+import os
+import re
+import time
+import logging
+import webbrowser
+from pathlib import Path
+
+from PyQt6.QtWidgets import (
+    QMainWindow,
+    QWidget,
+    QVBoxLayout,
+    QHBoxLayout,
+    QLabel,
+    QPushButton,
+    QLineEdit,
+    QComboBox,
+    QTextEdit,
+    QProgressBar,
+    QFrame,
+    QFileDialog,
+    QMessageBox,
+    QCheckBox,
+    QApplication,
+    QScrollArea,
+    QSizePolicy,
+    QSpacerItem,
+)
+from PyQt6.QtCore import Qt, QTimer, QObject, pyqtSignal
+from PyQt6.QtGui import QTextCursor, QFont
+
+from src.config.settings import Settings
+from src.summarizer.ai_summarizer import AISummarizer
+from src.downloader.bili_downloader import BiliDownloader
+from src.screenshot.video_screenshotter import VideoScreenshotter
+from src.licensing.license_manager import LicenseManager
+from src.utils.logger import setup_logger
+from src.utils.machine_id import get_machine_id
+
+from src.gui_pyqt.controller import VideoProcessController
+from src.gui_pyqt.workers import ProcessingWorker
+from src.gui_pyqt.dialogs import ActivationDialog, SettingsDialog, EpisodeSelectorDialog
+
+
+class _LogSignalBridge(QObject):
+    """Bridge to safely forward log messages from any thread to the main thread."""
+
+    log_received = pyqtSignal(str)
+
+
+class UILogHandler(logging.Handler):
+    """Forward Python logging records to the GUI log box (thread-safe via signal)."""
+
+    def __init__(self, main_window):
+        super().__init__(level=logging.INFO)
+        self._bridge = _LogSignalBridge()
+        self._bridge.log_received.connect(
+            lambda msg: main_window.append_log(msg, from_logger=True)
+        )
+
+    def emit(self, record):
+        try:
+            msg = self.format(record)
+            self._bridge.log_received.emit(msg)
+        except Exception:
+            pass
+
+
+class MainWindow(QMainWindow):
+    """Main application window — single-column card-flow layout."""
+
+    COMBO_ARROW_ICON = Path(__file__).resolve().parent / "styles" / "chevron-down.svg"
+
+    # Source mode constants
+    MODE_BILI = 0
+    MODE_SUBTITLE = 1
+    MODE_VIDEO = 2
+    OUTPUT_FORMAT_LABELS = {
+        "Markdown": "markdown",
+        "HTML": "html",
+        "Markdown + HTML": "both",
+    }
+    THEME_LABELS = {
+        "清爽蓝": "normal",
+        "暖白灰": "warm",
+        "森绿专业": "forest",
+    }
+
+    # Signals for cross-thread probe callbacks
+    _probe_result_signal = pyqtSignal(list, str)
+    _probe_error_signal = pyqtSignal(str)
+
+    def __init__(self):
+        super().__init__()
+        # ── Core services ─────
+        self.settings = Settings()
+        self.logger = setup_logger(self.settings.logs_dir)
+        self.license_manager = LicenseManager()
+        self.summarizer = AISummarizer(self.settings)
+        self.downloader = BiliDownloader(
+            output_dir=str(self.settings.audio_dir),
+            ffmpeg_path=self._resolve_ffmpeg(),
+        )
+        self.screenshotter = VideoScreenshotter(ffmpeg_path=self._resolve_ffmpeg())
+
+        # ── Controller (MVC) ─────
+        self.controller = VideoProcessController(
+            self.settings,
+            self.summarizer,
+            self.downloader,
+            self.screenshotter,
+        )
+        self.controller.progress_updated.connect(self._on_progress_updated)
+        self.controller.log_message.connect(lambda msg: self.append_log(msg))
+        self.controller.processing_started.connect(self._on_processing_started)
+        self.controller.processing_finished.connect(self._on_processing_finished)
+        self.controller.processing_stopped.connect(
+            self._on_processing_stopped_with_results
+        )
+        self.controller.processing_error.connect(self._on_processing_error)
+
+        # ── State ─────
+        self.subtitle_files = []
+        self.video_files = []
+        self.last_output_files = []
+        self.is_processing = False
+        self._worker = None
+        self._last_log_text = None
+        self._last_log_ts = 0.0
+        self._current_mode = self.MODE_BILI
+        self._selected_episode_indices = []  # 用户自选的集数列表（1-based index）
+        self._probe_cache = None  # 缓存最近一次探测结果 {url, info}
+        self._stop_requested = False
+
+        # ── Build UI ─────
+        self._setup_window()
+        self._build_ui()
+        self._refresh_runtime_labels()
+        self._attach_gui_log_handler()
+        self._refresh_source_mode()
+
+        if not self.license_manager.is_activated():
+            self.append_log("当前未激活，可点击右上角【激活】按钮")
+
+        # ── Cross-thread probe signals ─────
+        self._probe_result_signal.connect(self._on_probe_result)
+        self._probe_error_signal.connect(self._on_probe_error)
+
+    # ================================================================
+    #  Window lifecycle
+    # ================================================================
+
+    def closeEvent(self, event):
+        """Ensure worker thread is stopped before the window is destroyed."""
+        if self._worker and self._worker.isRunning():
+            self._worker.stop()
+            self._worker.wait(5000)
+        event.accept()
+
+    # ================================================================
+    #  Window setup
+    # ================================================================
+
+    def _setup_window(self):
+        self.setWindowTitle(f"{Settings.APP_NAME} v{Settings.APP_VERSION}")
+        self.setMinimumSize(860, 640)
+        self.resize(980, 780)
+        screen = QApplication.primaryScreen()
+        if screen:
+            g = screen.availableGeometry()
+            self.move(
+                max(0, (g.width() - self.width()) // 2),
+                max(0, (g.height() - self.height()) // 2),
+            )
+
+    def _style_combo_box(self, combo):
+        """Use a stable font and SVG arrow for combo boxes."""
+        popup_font = QFont("Microsoft YaHei UI", 10)
+        if popup_font.pointSize() <= 0:
+            popup_font.setPointSize(10)
+
+        combo.setFont(popup_font)
+        if combo.view():
+            combo.view().setFont(popup_font)
+
+        if combo.isEditable() and combo.lineEdit():
+            combo.lineEdit().setFont(popup_font)
+
+        arrow_path = self.COMBO_ARROW_ICON.as_posix()
+        combo.setStyleSheet(
+            f"""
+            QComboBox::drop-down {{
+                subcontrol-origin: padding;
+                subcontrol-position: top right;
+                width: 28px;
+                border-left: 1px solid #ecf0f1;
+            }}
+            QComboBox::down-arrow {{
+                image: url({arrow_path});
+                width: 12px;
+                height: 12px;
+            }}
+            QComboBox QAbstractItemView {{
+                font-family: 'Microsoft YaHei UI';
+                font-size: 14px;
+            }}
+            """
+        )
+
+    def _resolve_ffmpeg(self):
+        p = self.settings.get("ffmpeg_path", "")
+        if p and Path(p).exists():
+            return p
+        local = self.settings.base_dir / "ffmpeg.exe"
+        return str(local) if local.exists() else ""
+
+    def _attach_gui_log_handler(self):
+        try:
+            lg = logging.getLogger("LingYiNotes")
+            if any(isinstance(h, UILogHandler) for h in lg.handlers):
+                return
+            h = UILogHandler(self)
+            h.setFormatter(logging.Formatter("%(message)s"))
+            lg.addHandler(h)
+        except Exception:
+            pass
+
+    # ================================================================
+    #  Build UI
+    # ================================================================
+
+    def _build_ui(self):
+        central = QWidget()
+        self.setCentralWidget(central)
+
+        # Scroll area for the entire content
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+
+        scroll_content = QWidget()
+        self.main_layout = QVBoxLayout(scroll_content)
+        self.main_layout.setContentsMargins(28, 22, 28, 22)
+        self.main_layout.setSpacing(16)
+
+        self._build_header()
+        self._build_source_selector()
+        self._build_input_area()
+        self._build_options()
+        self._build_action_buttons()
+        self._build_progress()
+        self._build_log_area()
+        self._build_footer()
+
+        self.main_layout.addStretch()
+
+        scroll.setWidget(scroll_content)
+
+        outer = QVBoxLayout(central)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.addWidget(scroll)
+
+    # ── Header ──────────────────────────────────────────────
+
+    def _build_header(self):
+        card = QFrame()
+        card.setObjectName("headerCard")
+        layout = QHBoxLayout(card)
+        layout.setContentsMargins(20, 14, 20, 14)
+
+        # Left: title + subtitle
+        left = QVBoxLayout()
+        left.setSpacing(2)
+
+        title = QLabel(f"{Settings.APP_NAME}")
+        title.setObjectName("appTitle")
+        left.addWidget(title)
+
+        subtitle = QLabel(f"v{Settings.APP_VERSION}  ·  AI 视频笔记助手")
+        subtitle.setObjectName("appSubtitle")
+        left.addWidget(subtitle)
+
+        layout.addLayout(left)
+        layout.addStretch()
+
+        # Right: status badge + buttons
+        right = QHBoxLayout()
+        right.setSpacing(8)
+
+        self.license_badge = QLabel()
+        self._update_license_badge()
+        right.addWidget(self.license_badge)
+
+        activate_btn = QPushButton("激活")
+        activate_btn.setObjectName("headerButton")
+        activate_btn.clicked.connect(self._open_activation)
+        right.addWidget(activate_btn)
+
+        settings_btn = QPushButton("设置")
+        settings_btn.setObjectName("headerButton")
+        settings_btn.clicked.connect(self._open_settings)
+        right.addWidget(settings_btn)
+
+        layout.addLayout(right)
+        self.main_layout.addWidget(card)
+
+    # ── Source mode selector ────────────────────────────────
+
+    def _build_source_selector(self):
+        card = QFrame()
+        card.setObjectName("optionsCard")
+        layout = QVBoxLayout(card)
+        layout.setContentsMargins(16, 12, 16, 12)
+        layout.setSpacing(8)
+
+        label = QLabel("选择来源")
+        label.setObjectName("sectionTitle")
+        layout.addWidget(label)
+
+        btn_row = QHBoxLayout()
+        btn_row.setSpacing(6)
+
+        self.mode_buttons = []
+        modes = [
+            ("B站链接", "输入B站视频链接，自动下载并生成笔记"),
+            ("本地字幕", "选择本地字幕文件(.srt/.txt/.vtt)"),
+            ("本地视频", "选择本地视频文件，自动转写并生成笔记"),
+        ]
+        for i, (text, tooltip) in enumerate(modes):
+            btn = QPushButton(text)
+            btn.setObjectName("segmentedButton")
+            btn.setCheckable(True)
+            btn.setToolTip(tooltip)
+            btn.clicked.connect(lambda checked, idx=i: self._on_mode_changed(idx))
+            btn_row.addWidget(btn)
+            self.mode_buttons.append(btn)
+
+        self.mode_buttons[0].setChecked(True)
+        btn_row.addStretch()
+        layout.addLayout(btn_row)
+
+        self.main_layout.addWidget(card)
+
+    # ── Input area ──────────────────────────────────────────
+
+    def _build_input_area(self):
+        card = QFrame()
+        card.setObjectName("inputCard")
+        layout = QVBoxLayout(card)
+        layout.setContentsMargins(16, 14, 16, 14)
+        layout.setSpacing(10)
+
+        # ── Bili URL input ──
+        self.bili_widget = QWidget()
+        bili_layout = QVBoxLayout(self.bili_widget)
+        bili_layout.setContentsMargins(0, 0, 0, 0)
+        bili_layout.setSpacing(6)
+
+        bili_label = QLabel("B站视频链接")
+        bili_label.setObjectName("sectionTitle")
+        bili_layout.addWidget(bili_label)
+
+        url_row = QHBoxLayout()
+        self.url_entry = QLineEdit()
+        self.url_entry.setPlaceholderText(
+            "粘贴B站视频链接，如 https://www.bilibili.com/video/BVxxxxxx"
+        )
+        self.url_entry.setMinimumHeight(38)
+        url_row.addWidget(self.url_entry)
+
+        paste_btn = QPushButton("粘贴")
+        paste_btn.setObjectName("quickButton")
+        paste_btn.setMinimumWidth(60)
+        paste_btn.clicked.connect(self._paste_url)
+        url_row.addWidget(paste_btn)
+
+        bili_layout.addLayout(url_row)
+
+        # Scope selector
+        scope_row = QHBoxLayout()
+        scope_label = QLabel("下载范围：")
+        scope_row.addWidget(scope_label)
+        self.scope_combo = QComboBox()
+        self.scope_combo.addItems(["仅当前单集", "智能识别", "全部分集", "自定义选集"])
+        self.scope_combo.setMaximumWidth(160)
+        self._style_combo_box(self.scope_combo)
+        self.scope_combo.currentTextChanged.connect(self._on_scope_changed)
+        scope_row.addWidget(self.scope_combo)
+
+        self.select_episodes_btn = QPushButton("选择集数")
+        self.select_episodes_btn.setObjectName("quickButton")
+        self.select_episodes_btn.setMinimumWidth(80)
+        self.select_episodes_btn.setVisible(False)
+        self.select_episodes_btn.clicked.connect(self._on_select_episodes)
+        scope_row.addWidget(self.select_episodes_btn)
+
+        self.selected_episodes_label = QLabel("")
+        self.selected_episodes_label.setObjectName("hintLabel")
+        self.selected_episodes_label.setVisible(False)
+        scope_row.addWidget(self.selected_episodes_label)
+
+        scope_row.addStretch()
+        bili_layout.addLayout(scope_row)
+
+        layout.addWidget(self.bili_widget)
+
+        # ── Subtitle file input ──
+        self.subtitle_widget = QWidget()
+        sub_layout = QVBoxLayout(self.subtitle_widget)
+        sub_layout.setContentsMargins(0, 0, 0, 0)
+        sub_layout.setSpacing(6)
+
+        sub_label = QLabel("本地字幕文件")
+        sub_label.setObjectName("sectionTitle")
+        sub_layout.addWidget(sub_label)
+
+        sub_row = QHBoxLayout()
+        self.subtitle_file_label = QLabel("未选择字幕文件")
+        self.subtitle_file_label.setObjectName("hintLabel")
+        self.subtitle_file_label.setWordWrap(True)
+        sub_row.addWidget(self.subtitle_file_label, 1)
+
+        sub_browse_btn = QPushButton("选择字幕")
+        sub_browse_btn.setMinimumWidth(90)
+        sub_browse_btn.clicked.connect(self._browse_subtitle_files)
+        sub_row.addWidget(sub_browse_btn)
+        sub_layout.addLayout(sub_row)
+
+        sub_hint = QLabel("本地字幕模式只生成纯文本笔记；图文截图请使用视频模式")
+        sub_hint.setObjectName("hintLabel")
+        sub_layout.addWidget(sub_hint)
+
+        layout.addWidget(self.subtitle_widget)
+
+        # ── Video file input ──
+        self.video_widget = QWidget()
+        vid_layout = QVBoxLayout(self.video_widget)
+        vid_layout.setContentsMargins(0, 0, 0, 0)
+        vid_layout.setSpacing(6)
+
+        vid_label = QLabel("本地视频文件")
+        vid_label.setObjectName("sectionTitle")
+        vid_layout.addWidget(vid_label)
+
+        vid_row = QHBoxLayout()
+        self.video_file_label = QLabel("未选择视频文件")
+        self.video_file_label.setObjectName("hintLabel")
+        self.video_file_label.setWordWrap(True)
+        vid_row.addWidget(self.video_file_label, 1)
+
+        vid_browse_btn = QPushButton("选择视频")
+        vid_browse_btn.setMinimumWidth(90)
+        vid_browse_btn.clicked.connect(self._browse_video_files)
+        vid_row.addWidget(vid_browse_btn)
+        vid_layout.addLayout(vid_row)
+
+        layout.addWidget(self.video_widget)
+
+        self.main_layout.addWidget(card)
+
+    # ── Options ─────────────────────────────────────────────
+
+    def _build_options(self):
+        card = QFrame()
+        card.setObjectName("optionsCard")
+        layout = QHBoxLayout(card)
+        layout.setContentsMargins(16, 10, 16, 10)
+        layout.setSpacing(16)
+
+        self.image_notes_check = QCheckBox("生成图文笔记（需要视频截图）")
+        self.image_notes_check.setToolTip(
+            "开启后会生成 SRT 时间轴并截取关键画面；默认关闭以减少冗余"
+        )
+        self.image_notes_check.setChecked(self.settings.enable_image_notes)
+        self.image_notes_check.toggled.connect(self._on_image_notes_changed)
+        layout.addWidget(self.image_notes_check)
+
+        output_label = QLabel("输出格式")
+        output_label.setObjectName("hintLabel")
+        layout.addWidget(output_label)
+
+        self.output_format_combo = QComboBox()
+        self.output_format_combo.addItems(list(self.OUTPUT_FORMAT_LABELS.keys()))
+        self.output_format_combo.setMaximumWidth(180)
+        self.output_format_combo.setMinimumHeight(32)
+        current_format = self.settings.output_format
+        current_label = next(
+            (
+                label
+                for label, value in self.OUTPUT_FORMAT_LABELS.items()
+                if value == current_format
+            ),
+            "Markdown + HTML",
+        )
+        self.output_format_combo.setCurrentText(current_label)
+        self._style_combo_box(self.output_format_combo)
+        self.output_format_combo.currentTextChanged.connect(
+            self._on_output_format_changed
+        )
+        layout.addWidget(self.output_format_combo)
+
+        layout.addStretch()
+
+        # Model info
+        self.model_label = QLabel()
+        self.model_label.setObjectName("modelInfo")
+        layout.addWidget(self.model_label)
+
+        self.main_layout.addWidget(card)
+
+    def _on_output_format_changed(self, label):
+        self.settings.output_format = self.OUTPUT_FORMAT_LABELS.get(label, "both")
+        self.settings.save()
+        self._refresh_runtime_labels()
+
+    def _on_image_notes_changed(self, checked):
+        self.settings.enable_image_notes = bool(checked)
+        self.settings.save()
+
+    # ── Action buttons ──────────────────────────────────────
+
+    def _build_action_buttons(self):
+        row = QHBoxLayout()
+        row.setSpacing(12)
+        row.addStretch()
+
+        self.start_btn = QPushButton("开始生成")
+        self.start_btn.setObjectName("primaryButton")
+        self.start_btn.setMinimumHeight(40)
+        self.start_btn.clicked.connect(self._on_start)
+        row.addWidget(self.start_btn)
+
+        self.stop_btn = QPushButton("停止")
+        self.stop_btn.setObjectName("dangerButton")
+        self.stop_btn.setVisible(True)
+        self.stop_btn.setEnabled(False)
+        self.stop_btn.setMinimumHeight(40)
+        self.stop_btn.clicked.connect(self._on_stop)
+        row.addWidget(self.stop_btn)
+
+        row.addStretch()
+        self.main_layout.addLayout(row)
+
+    # ── Progress ────────────────────────────────────────────
+
+    def _build_progress(self):
+        card = QFrame()
+        card.setObjectName("progressCard")
+        layout = QVBoxLayout(card)
+        layout.setContentsMargins(16, 10, 16, 10)
+        layout.setSpacing(6)
+
+        self.progress_bar = QProgressBar()
+        self.progress_bar.setRange(0, 1000)
+        self.progress_bar.setValue(0)
+        self.progress_bar.setTextVisible(False)
+        layout.addWidget(self.progress_bar)
+
+        self.progress_label = QLabel("等待开始")
+        self.progress_label.setObjectName("hintLabel")
+        layout.addWidget(self.progress_label)
+
+        self.main_layout.addWidget(card)
+
+    # ── Log area ────────────────────────────────────────────
+
+    def _build_log_area(self):
+        card = QFrame()
+        card.setObjectName("logCard")
+        layout = QVBoxLayout(card)
+        layout.setContentsMargins(16, 12, 16, 12)
+        layout.setSpacing(6)
+
+        header_row = QHBoxLayout()
+        log_title = QLabel("运行日志")
+        log_title.setObjectName("sectionTitle")
+        header_row.addWidget(log_title)
+        header_row.addStretch()
+
+        clear_btn = QPushButton("清空")
+        clear_btn.setObjectName("quickButton")
+        clear_btn.clicked.connect(lambda: self.log_box.clear())
+        header_row.addWidget(clear_btn)
+        layout.addLayout(header_row)
+
+        self.log_box = QTextEdit()
+        self.log_box.setObjectName("logBox")
+        self.log_box.setReadOnly(True)
+        self.log_box.setMinimumHeight(120)
+        self.log_box.setMaximumHeight(200)
+        layout.addWidget(self.log_box)
+
+        self.main_layout.addWidget(card)
+
+    # ── Footer ──────────────────────────────────────────────
+
+    def _build_footer(self):
+        card = QFrame()
+        card.setObjectName("quickBar")
+        layout = QHBoxLayout(card)
+        layout.setContentsMargins(16, 8, 16, 8)
+        layout.setSpacing(8)
+
+        open_output_btn = QPushButton("打开笔记目录")
+        open_output_btn.setObjectName("quickButton")
+        open_output_btn.clicked.connect(self._open_output_dir)
+        layout.addWidget(open_output_btn)
+
+        layout.addStretch()
+
+        self.file_count_label = QLabel()
+        self.file_count_label.setObjectName("fileCountLabel")
+        layout.addWidget(self.file_count_label)
+
+        self.main_layout.addWidget(card)
+
+    # ================================================================
+    #  Mode switching
+    # ================================================================
+
+    def _on_mode_changed(self, idx):
+        self._current_mode = idx
+        for i, btn in enumerate(self.mode_buttons):
+            btn.setChecked(i == idx)
+        self._refresh_source_mode()
+
+    def _refresh_source_mode(self):
+        self.bili_widget.setVisible(self._current_mode == self.MODE_BILI)
+        self.subtitle_widget.setVisible(self._current_mode == self.MODE_SUBTITLE)
+        self.video_widget.setVisible(self._current_mode == self.MODE_VIDEO)
+
+    # ================================================================
+    #  Runtime labels
+    # ================================================================
+
+    def _refresh_runtime_labels(self):
+        model = self.settings.model or "未配置"
+        self.model_label.setText(f"当前模型: {model}")
+
+        # Count generated note stems across Markdown and HTML outputs.
+        out = Path(self.settings.output_dir)
+        count = 0
+        if out.exists():
+            note_stems = {
+                f.with_suffix("").name
+                for pattern in ("*.md", "*.html")
+                for f in out.glob(pattern)
+            }
+            count = len(note_stems)
+        self.file_count_label.setText(f"已生成 {count} 份笔记")
+
+    def _update_license_badge(self):
+        if self.license_manager.is_activated():
+            self.license_badge.setText("已激活")
+            self.license_badge.setObjectName("activatedBadge")
+        else:
+            self.license_badge.setText("未激活")
+            self.license_badge.setObjectName("notActivatedBadge")
+        self.license_badge.style().unpolish(self.license_badge)
+        self.license_badge.style().polish(self.license_badge)
+
+    # ================================================================
+    #  License
+    # ================================================================
+
+    def check_license_on_start(self) -> bool:
+        """Check license on startup. Returns True if app should continue."""
+        if self.license_manager.is_activated():
+            return True
+
+        # 未激活，弹出提示（带复制联系方式按钮）
+        contact_info = "微信：15558211176\nQQ：2164138542"
+
+        dlg = QMessageBox(self)
+        dlg.setWindowTitle("软件未激活")
+        dlg.setIcon(QMessageBox.Icon.Question)
+        dlg.setText(
+            "当前软件未激活，无法使用。\n\n"
+            "请联系开发者获取授权码：\n"
+            f"  {contact_info}\n\n"
+            "是否现在输入授权码？"
+        )
+
+        yes_btn = dlg.addButton("输入授权码", QMessageBox.ButtonRole.AcceptRole)
+        copy_btn = dlg.addButton("复制联系方式", QMessageBox.ButtonRole.ActionRole)
+        no_btn = dlg.addButton("退出", QMessageBox.ButtonRole.RejectRole)
+
+        dlg.setDefaultButton(yes_btn)
+
+        while True:
+            dlg.exec()
+            clicked = dlg.clickedButton()
+            if clicked == copy_btn:
+                clipboard = QApplication.clipboard()
+                if clipboard:
+                    clipboard.setText(contact_info)
+                continue  # 复制后不关闭，让用户继续选择
+            break
+
+        if clicked == yes_btn:
+            self._open_activation()
+            return self.license_manager.is_activated()
+        return False
+
+    def _open_activation(self):
+        machine_id = get_machine_id()
+        dlg = ActivationDialog(self, self.license_manager, machine_id)
+        dlg.exec()
+        self._update_license_badge()
+
+    # ================================================================
+    #  Settings
+    # ================================================================
+
+    def _open_settings(self):
+        dlg = SettingsDialog(self, self.settings)
+        dlg.settings_saved.connect(self._on_settings_saved)
+        dlg.exec()
+
+    def _on_settings_saved(self):
+        # Rebuild services with new settings
+        self.summarizer = AISummarizer(self.settings)
+        self.downloader = BiliDownloader(
+            output_dir=str(self.settings.audio_dir),
+            ffmpeg_path=self._resolve_ffmpeg(),
+        )
+        self.screenshotter = VideoScreenshotter(ffmpeg_path=self._resolve_ffmpeg())
+        self.controller.summarizer = self.summarizer
+        self.controller.downloader = self.downloader
+        self.controller.screenshotter = self.screenshotter
+        self.controller.transcript_service = self.controller._create_transcript_service()
+        self.image_notes_check.setChecked(self.settings.enable_image_notes)
+        self._apply_theme(self.settings.get("ui_theme", "normal"))
+        self._refresh_runtime_labels()
+        self.append_log("设置已更新")
+
+    def _apply_theme(self, theme_name: str):
+        qss_path = Path(__file__).resolve().parent / "styles" / f"{theme_name}.qss"
+        if not qss_path.exists():
+            qss_path = Path(__file__).resolve().parent / "styles" / "normal.qss"
+        app = QApplication.instance()
+        if app and qss_path.exists():
+            app.setStyleSheet(qss_path.read_text(encoding="utf-8"))
+
+    # ================================================================
+    #  File browsing
+    # ================================================================
+
+    def _paste_url(self):
+        clipboard = QApplication.clipboard()
+        text = clipboard.text().strip() if clipboard else ""
+        if text:
+            self.url_entry.setText(text)
+
+    def _on_scope_changed(self, scope_text):
+        """当下载范围切换时，控制'选择集数'按钮的显示"""
+        is_custom = scope_text == "自定义选集"
+        self.select_episodes_btn.setVisible(is_custom)
+        self.selected_episodes_label.setVisible(is_custom)
+        if not is_custom:
+            # 切换走时清空已选集数
+            self._selected_episode_indices = []
+            self.selected_episodes_label.setText("")
+
+    def _on_select_episodes(self):
+        """弹出集数选择对话框，先探测合集信息"""
+        url = self.url_entry.text().strip()
+        if not url:
+            QMessageBox.warning(self, "提示", "请先输入B站视频链接")
+            return
+
+        self.select_episodes_btn.setEnabled(False)
+        self.select_episodes_btn.setText("探测中...")
+        self.append_log("正在探测合集信息，请稍候...")
+
+        import threading
+
+        def _probe():
+            try:
+                clean_url = self.downloader.normalize_bilibili_url(
+                    url, keep_page=False
+                )
+                probe = self.downloader.extract_info(clean_url, noplaylist=False)
+                entries = probe.get("entries", [])
+                playlist_title = probe.get("playlist_title", "合集")
+                # 通过Qt信号回到主线程
+                self._probe_result_signal.emit(entries, playlist_title)
+            except Exception as e:
+                self._probe_error_signal.emit(str(e))
+
+        threading.Thread(target=_probe, daemon=True).start()
+
+    def _on_probe_result(self, entries, playlist_title):
+        """探测结果回调（主线程）"""
+        self.select_episodes_btn.setEnabled(True)
+        self.select_episodes_btn.setText("选择集数")
+
+        if not entries:
+            QMessageBox.warning(self, "提示", "未检测到分集信息，该链接可能是单集视频")
+            return
+
+        # 弹出集数选择对话框
+        dlg = EpisodeSelectorDialog(
+            self,
+            entries=entries,
+            playlist_title=playlist_title,
+            preselected=getattr(self, "_selected_episode_indices", []),
+        )
+        if dlg.exec():
+            self._selected_episode_indices = dlg.get_selected_indices()
+            count = len(self._selected_episode_indices)
+            if count == 0:
+                self.selected_episodes_label.setText("未选择任何集数")
+            else:
+                indices_str = ",".join(str(i) for i in self._selected_episode_indices)
+                self.selected_episodes_label.setText(f"已选 {count} 集: {indices_str}")
+
+    def _on_probe_error(self, error_msg):
+        """探测失败回调（主线程）"""
+        self.select_episodes_btn.setEnabled(True)
+        self.select_episodes_btn.setText("选择集数")
+        QMessageBox.critical(self, "探测失败", f"无法获取合集信息:\n{error_msg}")
+        self.append_log(f"探测失败: {error_msg}")
+
+    def _format_file_list(self, files, max_display=3):
+        """Format file list for display, truncating if too many."""
+        names = [Path(f).name for f in files]
+        if len(names) <= max_display:
+            return f"已选择 {len(files)} 个文件: {', '.join(names)}"
+        shown = ", ".join(names[:max_display])
+        return f"已选择 {len(files)} 个文件: {shown} 等"
+
+    def _browse_subtitle_files(self):
+        files, _ = QFileDialog.getOpenFileNames(
+            self,
+            "选择字幕文件",
+            str(self.settings.subtitles_dir),
+            "字幕文件 (*.srt *.txt *.vtt);;所有文件 (*)",
+        )
+        if files:
+            self.subtitle_files = [Path(f) for f in files]
+            self.subtitle_file_label.setText(self._format_file_list(files))
+            self.subtitle_file_label.setObjectName("fileCountLabel")
+            self.subtitle_file_label.style().unpolish(self.subtitle_file_label)
+            self.subtitle_file_label.style().polish(self.subtitle_file_label)
+
+    def _browse_video_files(self):
+        files, _ = QFileDialog.getOpenFileNames(
+            self,
+            "选择视频文件",
+            str(self.settings.video_dir),
+            "视频文件 (*.mp4 *.mkv *.avi *.flv *.mov *.wmv);;所有文件 (*)",
+        )
+        if files:
+            self.video_files = [Path(f) for f in files]
+            self.video_file_label.setText(self._format_file_list(files))
+            self.video_file_label.setObjectName("fileCountLabel")
+            self.video_file_label.style().unpolish(self.video_file_label)
+            self.video_file_label.style().polish(self.video_file_label)
+
+    # ================================================================
+    #  Open directories
+    # ================================================================
+
+    def _open_output_dir(self):
+        self._open_directory(self.settings.output_dir)
+
+    def _open_subtitles_dir(self):
+        self._open_directory(self.settings.subtitles_dir)
+
+    def _open_directory(self, path):
+        try:
+            p = str(path)
+            if os.name == "nt":
+                os.startfile(p)
+            else:
+                webbrowser.open(f"file://{p}")
+        except Exception as e:
+            QMessageBox.critical(self, "打开失败", str(e))
+
+    # ================================================================
+    #  Processing
+    # ================================================================
+
+    def _cleanup_worker(self):
+        """Safely clean up the previous worker thread before starting a new one."""
+        if self._worker is not None:
+            if self._worker.isRunning():
+                self._worker.stop()
+                self._worker.wait(3000)  # Wait up to 3 seconds
+            self._worker.deleteLater()
+            self._worker = None
+
+    def _on_start(self):
+        # Validate settings
+        errors = self.settings.validate()
+        if errors:
+            QMessageBox.warning(self, "配置不完整", "\n".join(errors))
+            return
+
+        # Clean up any previous worker before creating a new one
+        self._cleanup_worker()
+
+        enable_images = self.image_notes_check.isChecked()
+
+        if self._current_mode == self.MODE_BILI:
+            url = self.url_entry.text().strip()
+            if not url:
+                QMessageBox.warning(self, "提示", "请输入B站视频链接")
+                return
+            scope = self.scope_combo.currentText()
+
+            if scope == "自定义选集":
+                selected = getattr(self, "_selected_episode_indices", [])
+                if not selected:
+                    QMessageBox.warning(
+                        self, "提示", "请先点击【选择集数】选择要处理的分集"
+                    )
+                    return
+                self._worker = ProcessingWorker(
+                    self.controller,
+                    "bili_url",
+                    url=url,
+                    scope=scope,
+                    enable_images=enable_images,
+                    episode_indices=selected,
+                )
+            else:
+                self._worker = ProcessingWorker(
+                    self.controller,
+                    "bili_url",
+                    url=url,
+                    scope=scope,
+                    enable_images=enable_images,
+                )
+
+        elif self._current_mode == self.MODE_SUBTITLE:
+            if not self.subtitle_files:
+                QMessageBox.warning(self, "提示", "请先选择字幕文件")
+                return
+
+            self._worker = ProcessingWorker(
+                self.controller,
+                "subtitle_files",
+                subtitle_files=self.subtitle_files,
+            )
+
+        elif self._current_mode == self.MODE_VIDEO:
+            if not self.video_files:
+                QMessageBox.warning(self, "提示", "请先选择视频文件")
+                return
+            self._worker = ProcessingWorker(
+                self.controller,
+                "video_files",
+                video_files=self.video_files,
+                enable_images=enable_images,
+            )
+
+        self._worker.error.connect(self._on_processing_error)
+        self._worker.stopped.connect(self._on_processing_stopped)
+        self._worker.finished.connect(self._cleanup_worker)
+        self._worker.start()
+
+    def _on_stop(self):
+        if self._worker and self._worker.isRunning():
+            self._stop_requested = True
+            self.append_log("正在强制终止任务...")
+            self.stop_btn.setEnabled(False)
+            self._worker.stop()
+            self._on_processing_stopped()
+        else:
+            self.append_log("没有正在运行的任务")
+
+    def _on_processing_stopped(self):
+        """Handle when processing is stopped by user (no results)."""
+        self.is_processing = False
+        self.start_btn.setEnabled(True)
+        self.start_btn.setText("开始处理")
+        self.stop_btn.setEnabled(False)
+        self.progress_bar.setValue(0)
+        self.progress_label.setText("已停止")
+        if self._stop_requested:
+            self.append_log("任务已强制停止")
+            self._stop_requested = False
+
+    def _on_processing_stopped_with_results(self, outputs):
+        """Handle when processing is stopped by user."""
+        self.is_processing = False
+        self.start_btn.setEnabled(True)
+        self.start_btn.setText("开始处理")
+        self.stop_btn.setEnabled(False)
+        self.progress_bar.setValue(0)
+        self.progress_label.setText("已停止")
+        self._refresh_runtime_labels()
+        if self._stop_requested:
+            self.append_log("任务已强制停止")
+            self._stop_requested = False
+
+    # ================================================================
+    #  Processing callbacks
+    # ================================================================
+
+    def _on_processing_started(self):
+        self.is_processing = True
+        self.start_btn.setEnabled(False)
+        self.start_btn.setText("处理中...")
+        self.stop_btn.setEnabled(True)
+        self.progress_bar.setValue(0)
+        self.progress_label.setText("处理中...")
+
+    def _on_processing_finished(self, outputs):
+        self.is_processing = False
+        self.start_btn.setEnabled(True)
+        self.start_btn.setText("开始处理")
+        self.stop_btn.setEnabled(False)
+        self.progress_bar.setValue(1000)
+        self.progress_label.setText("处理完成")
+        self.last_output_files = outputs
+        self._refresh_runtime_labels()
+
+        # Show completion message
+        count = len(outputs)
+        if count > 0:
+            output_paths = self._collect_output_paths(outputs)
+            first_output = output_paths[0] if output_paths else None
+            html_outputs = [p for p in output_paths if p.suffix.lower() == ".html"]
+            msg = f"成功生成 {count} 份笔记"
+            if output_paths:
+                names = "\n".join(f"  {p.name}" for p in output_paths[:4])
+                if len(output_paths) > 4:
+                    names += f"\n  等 {len(output_paths)} 个文件"
+                msg += f"\n\n最新文件:\n{names}"
+
+            dlg = QMessageBox(self)
+            dlg.setWindowTitle("处理完成")
+            dlg.setIcon(QMessageBox.Icon.Information)
+            dlg.setText(msg)
+            dlg.addButton("确定", QMessageBox.ButtonRole.AcceptRole)
+            open_html_btn = None
+            if html_outputs:
+                open_html_btn = dlg.addButton(
+                    "打开HTML", QMessageBox.ButtonRole.ActionRole
+                )
+            dlg.exec()
+            if open_html_btn is not None and dlg.clickedButton() == open_html_btn:
+                self._open_file(html_outputs[0])
+
+    def _on_processing_error(self, error_msg):
+        self.is_processing = False
+        self.start_btn.setEnabled(True)
+        self.start_btn.setText("开始处理")
+        self.stop_btn.setEnabled(False)
+        self.progress_label.setText("处理出错")
+        self.append_log(f"错误: {error_msg}")
+        QMessageBox.critical(self, "处理出错", error_msg)
+
+    def _on_progress_updated(self, ratio, text):
+        self.progress_bar.setValue(int(ratio * 1000))
+        self.progress_label.setText(text)
+
+    # ================================================================
+    #  Logging
+    # ================================================================
+
+    def append_log(self, text, from_logger=False):
+        now = time.time()
+        # Deduplicate rapid identical messages
+        if text == self._last_log_text and (now - self._last_log_ts) < 0.5:
+            return
+        self._last_log_text = text
+        self._last_log_ts = now
+
+        timestamp = time.strftime("%H:%M:%S")
+        self.log_box.append(f"[{timestamp}] {text}")
+        self.log_box.moveCursor(QTextCursor.MoveOperation.End)
+
+    def _collect_output_paths(self, outputs):
+        paths = []
+        for item in outputs or []:
+            if not item:
+                continue
+            item_paths = []
+            if len(item) >= 4 and item[3]:
+                item_paths = item[3]
+            elif item[0]:
+                item_paths = [item[0]]
+            for path in item_paths:
+                if path:
+                    paths.append(Path(path))
+        return paths
+
+    def _open_file(self, path):
+        try:
+            p = Path(path)
+            if os.name == "nt":
+                os.startfile(str(p))
+            else:
+                webbrowser.open(p.resolve().as_uri())
+        except Exception as e:
+            QMessageBox.critical(self, "打开失败", str(e))
