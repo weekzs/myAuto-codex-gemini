@@ -103,7 +103,7 @@ class Settings:
             "activation_api_url": "http://127.0.0.1:8000/api/v1/activate",
             "activation_public_key_pem": "",
             "activation_token_v1": "",
-            "account_api_base_url": "http://127.0.0.1:18743/api/v1/account",
+            "account_api_base_url": "https://weekzs.xyz/api/v1/account",
             "account_session_token_v1": "",
             "account_username": "",
             "yt_dlp_cookie_source": "browser",
@@ -191,14 +191,18 @@ class Settings:
                 site_cookies[target_site] = legacy_cookie
 
         self._config["yt_dlp_site_cookies"] = site_cookies
-        explicit_source = str(self._config.get("yt_dlp_cookie_source", "") or "").strip()
+        explicit_source = str(
+            self._config.get("yt_dlp_cookie_source", "") or ""
+        ).strip()
         loaded_keys = getattr(self, "_loaded_config_keys", None)
         if loaded_keys is None:
             source_was_saved = "yt_dlp_cookie_source" in self._config
         else:
             source_was_saved = "yt_dlp_cookie_source" in loaded_keys
         if explicit_source not in ("browser", "manual") or not source_was_saved:
-            legacy_mode = str(self._config.get("yt_dlp_cookie_mode", "") or "").strip().lower()
+            legacy_mode = (
+                str(self._config.get("yt_dlp_cookie_mode", "") or "").strip().lower()
+            )
             has_manual_cookie = any(value.strip() for value in site_cookies.values())
             self._config["yt_dlp_cookie_source"] = (
                 "manual" if legacy_mode == "manual" or has_manual_cookie else "browser"
@@ -224,7 +228,7 @@ class Settings:
         }
         for env_key, config_key in env_map.items():
             val = os.environ.get(env_key)
-            if val and not self._config.get(config_key):
+            if val:
                 self._config[config_key] = val
 
     def save(self):

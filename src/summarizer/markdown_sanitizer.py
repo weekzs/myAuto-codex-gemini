@@ -82,6 +82,7 @@ def repair_markdown(markdown_text: str) -> str:
     text = _normalize_inline_fence_positions(text)
     text = _repair_unclosed_fenced_code_blocks(text)
     text = _normalize_markdown_spacing(text)
+    text = _repair_markdown_tables(text)
     text = _repair_markdown_headings_and_placeholders(text)
     text = _repair_unclosed_fenced_code_blocks(text)
     text = re.sub(r"\n{3,}", "\n\n", text)
@@ -92,9 +93,7 @@ def _normalize_inline_fence_positions(text: str) -> str:
     """Move inline triple-backtick fences onto their own lines."""
     normalized: list[str] = []
     fence_with_prefix = re.compile(r"(`{3,}|~{3,})([A-Za-z0-9_.+-]*)[ \t]*(.*)$")
-    fence_at_start = re.compile(
-        r"^(\s*)(`{3,}|~{3,})([A-Za-z0-9_.+-]*)[ \t]+(.+)$"
-    )
+    fence_at_start = re.compile(r"^(\s*)(`{3,}|~{3,})([A-Za-z0-9_.+-]*)[ \t]+(.+)$")
 
     for line in text.split("\n"):
         stripped = line.lstrip()
@@ -212,7 +211,9 @@ def _looks_like_markdown_boundary(stripped: str) -> bool:
         return True
     if re.match(r"^\*\*[^*：:]{1,24}[：:]\*\*", stripped):
         return True
-    if re.match(r"^(?:\d+[.、]\s+|[-*+]\s+)(?:[✅❌⚡]?\s*)?[\u4e00-\u9fffQA]", stripped):
+    if re.match(
+        r"^(?:\d+[.、]\s+|[-*+]\s+)(?:[✅❌⚡]?\s*)?[\u4e00-\u9fffQA]", stripped
+    ):
         return True
     if re.match(r"^[QA][：:]\s+", stripped, flags=re.IGNORECASE):
         return True
@@ -383,6 +384,90 @@ def _repair_markdown_headings_and_placeholders(text: str) -> str:
     return "\n".join(output)
 
 
+def _repair_markdown_tables(text: str) -> str:
+    output: list[str] = []
+    in_fence = False
+    fence_char = "`"
+    fence_len = 3
+    lines = text.split("\n")
+    index = 0
+
+    while index < len(lines):
+        line = lines[index]
+        if not in_fence:
+            fence_match = _FENCE_RE.match(line)
+            if fence_match:
+                marker = fence_match.group(2)
+                in_fence = True
+                fence_char = marker[0]
+                fence_len = len(marker)
+                output.append(line.rstrip())
+                index += 1
+                continue
+        else:
+            output.append(line.rstrip())
+            if _is_closing_fence(line, fence_char, fence_len):
+                in_fence = False
+            index += 1
+            continue
+
+        if _looks_like_table_line(line):
+            table_lines: list[str] = []
+            while index < len(lines) and _looks_like_table_line(lines[index]):
+                table_lines.append(lines[index])
+                index += 1
+            output.extend(_normalize_table_lines(table_lines))
+            continue
+
+        output.append(line.rstrip())
+        index += 1
+
+    return "\n".join(output)
+
+
+def _looks_like_table_line(line: str) -> bool:
+    stripped = line.strip()
+    return stripped.startswith("|") and stripped.count("|") >= 2
+
+
+def _is_table_separator_line(line: str) -> bool:
+    return bool(re.match(r"^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)+\|?\s*$", line))
+
+
+def _split_table_cells(line: str) -> list[str]:
+    return [cell.strip() for cell in line.strip().strip("|").split("|")]
+
+
+def _normalize_table_cell(cell: str) -> str:
+    cell = re.sub(r"\s+", " ", cell or "").strip()
+    return cell.replace("|", "\\|")
+
+
+def _normalize_table_lines(table_lines: list[str]) -> list[str]:
+    if not table_lines:
+        return []
+    rows = [_split_table_cells(line) for line in table_lines]
+    has_separator = len(table_lines) > 1 and _is_table_separator_line(table_lines[1])
+    if has_separator:
+        data_rows = [rows[0]] + rows[2:]
+    else:
+        data_rows = rows
+    if not data_rows:
+        return []
+    width = max(1, max(len(row) for row in data_rows))
+    normalized_rows = [
+        [_normalize_table_cell(cell) for cell in row] + [""] * (width - len(row))
+        for row in data_rows
+    ]
+    rendered = [
+        "| " + " | ".join(normalized_rows[0]) + " |",
+        "| " + " | ".join("---" for _ in range(width)) + " |",
+    ]
+    for row in normalized_rows[1:]:
+        rendered.append("| " + " | ".join(row) + " |")
+    return rendered
+
+
 def _repair_heading_line(line: str, heading_counters: dict[int, int]) -> str | None:
     match = _HEADING_LINE_RE.match(line)
     if not match:
@@ -399,7 +484,9 @@ def _repair_heading_line(line: str, heading_counters: dict[int, int]) -> str | N
 
     placeholder_only = _looks_like_placeholder_text(title)
     title_without_placeholders = _strip_inline_placeholders(title).strip()
-    title_without_placeholders = re.sub(r"^[\d一二三四五六七八九十]+[.、\s-]*$", "", title_without_placeholders)
+    title_without_placeholders = re.sub(
+        r"^[\d一二三四五六七八九十]+[.、\s-]*$", "", title_without_placeholders
+    )
 
     if placeholder_only or not title_without_placeholders:
         level = len(hashes)
@@ -424,7 +511,9 @@ def _looks_like_placeholder_text(text: str) -> bool:
     if _PURE_PLACEHOLDER_RE.fullmatch(stripped):
         return True
     placeholders = _PLACEHOLDER_RE.findall(stripped)
-    if placeholders and not _PLACEHOLDER_RE.sub("", stripped).strip(" .。:：-—、0123456789"):
+    if placeholders and not _PLACEHOLDER_RE.sub("", stripped).strip(
+        " .。:：-—、0123456789"
+    ):
         return True
     if "[" in stripped and "]" in stripped:
         return any(word in stripped for word in _PLACEHOLDER_WORDS)
@@ -462,8 +551,6 @@ def _strip_inline_placeholders(line: str) -> str:
     cleaned = re.sub(r"\s+([，。；：,.])", r"\1", cleaned)
     cleaned = re.sub(r"([：:])\s*$", r"\1", cleaned)
     return cleaned.rstrip()
-
-
 
 
 def _bold_section_label(line: str) -> str:

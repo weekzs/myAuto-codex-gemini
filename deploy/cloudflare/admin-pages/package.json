@@ -1,0 +1,12 @@
+{
+  "name": "lingyi-admin-pages",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "deploy": "wrangler pages deploy public --project-name lingyi-admin",
+    "dev": "wrangler pages dev public"
+  },
+  "devDependencies": {
+    "wrangler": "^4.14.4"
+  }
+}

@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>凌一笔记后台登录</title>
+    <link rel="stylesheet" href="/assets/admin.css" />
+  </head>
+  <body class="auth-page" data-page="login">
+    <main class="auth-shell">
+      <section class="auth-card">
+        <div class="brand-row">
+          <div class="brand-mark">凌</div>
+          <div>
+            <h1>后台登录</h1>
+            <p>管理兑换码、用户账号和登录状态</p>
+          </div>
+        </div>
+        <form id="loginForm" class="auth-form">
+          <label>
+            <span>账号</span>
+            <input id="username" name="username" autocomplete="username" required />
+          </label>
+          <label>
+            <span>密码</span>
+            <input id="password" name="password" type="password" autocomplete="current-password" required />
+          </label>
+          <button class="primary-btn" type="submit">登录后台</button>
+        </form>
+        <p id="message" class="message"></p>
+        <div class="auth-footer">
+          <a href="/admin/register">注册管理员账号</a>
+          <a href="/admin">返回后台</a>
+        </div>
+      </section>
+    </main>
+    <script src="/assets/admin.js"></script>
+  </body>
+</html>

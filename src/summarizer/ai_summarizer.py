@@ -368,12 +368,13 @@ class AISummarizer:
         if scores[domain] < 2:
             domain = "general"
 
-        contains_problem_solving = math_score >= 3 or _count(
-            ["例题", "解题", "证明", "求解", "题目"]
-        ) >= 2
-        contains_timeline = history_score >= 2 or _count(
-            ["首先", "然后", "之后", "最后", "第一", "第二"]
-        ) >= 4
+        contains_problem_solving = (
+            math_score >= 3 or _count(["例题", "解题", "证明", "求解", "题目"]) >= 2
+        )
+        contains_timeline = (
+            history_score >= 2
+            or _count(["首先", "然后", "之后", "最后", "第一", "第二"]) >= 4
+        )
 
         if contains_problem_solving:
             genre = "problem_solving"
@@ -559,7 +560,9 @@ class AISummarizer:
         elif detail == "detailed":
             detail_instruction = "尽量保留判断依据、例子、代码/公式、推导和前后承接，方便最终合并时不丢信息。"
         else:
-            detail_instruction = "保留必要背景、关键解释、证据和复习线索，避免只写结论。"
+            detail_instruction = (
+                "保留必要背景、关键解释、证据和复习线索，避免只写结论。"
+            )
 
         return (
             f"字幕内容（第 {segment_index}/{segment_total} 段）：\n{text}\n\n---\n\n"
@@ -580,11 +583,15 @@ class AISummarizer:
         """Build a merge prompt that removes chunk scaffolding and creates final structure."""
         detail = self.settings.note_detail_level
         if detail == "simple":
-            detail_instruction = "整合后保持简洁，删掉重复例子，只保留最值得复习的主线。"
+            detail_instruction = (
+                "整合后保持简洁，删掉重复例子，只保留最值得复习的主线。"
+            )
         elif detail == "detailed":
             detail_instruction = "整合后要详细，保留背景、判断依据、关键例子、代码/公式和知识之间的关系。"
         else:
-            detail_instruction = "整合后完整但不过度铺开，保留必要背景、关键解释、证据和复习结构。"
+            detail_instruction = (
+                "整合后完整但不过度铺开，保留必要背景、关键解释、证据和复习结构。"
+            )
 
         target = "中间汇总" if intermediate else "最终学习笔记"
         return (
@@ -722,9 +729,7 @@ class AISummarizer:
             "`**例子：**`、`**易错点：**` 等字段标签，但只在内容需要时使用。"
         )
         if profile.get("genre") == "comparison_review":
-            field_hint = (
-                "评测/对比内容优先使用测试维度、证据、优缺点、适用场景、选型建议等字段。"
-            )
+            field_hint = "评测/对比内容优先使用测试维度、证据、优缺点、适用场景、选型建议等字段。"
         elif profile.get("genre") == "procedural_guide":
             field_hint = (
                 "教程内容优先使用目的、前置条件、操作、关键设置、结果验证、排错等字段。"
@@ -760,14 +765,10 @@ class AISummarizer:
             detail_instruction = "输出要简洁清楚，聚焦主线、关键截图和最重要结论。"
             section_count = "2-4"
         elif detail == "detailed":
-            detail_instruction = (
-                "输出要详细完整，补充背景、前后逻辑、判断依据、常见误区和帮助理解的解释，并写清知识点之间的承接关系。"
-            )
+            detail_instruction = "输出要详细完整，补充背景、前后逻辑、判断依据、常见误区和帮助理解的解释，并写清知识点之间的承接关系。"
             section_count = "4-8"
         else:
-            detail_instruction = (
-                "输出要完整但不过度铺开，保留必要背景、关键解释、典型例子、复习线索和知识点之间的关联。"
-            )
+            detail_instruction = "输出要完整但不过度铺开，保留必要背景、关键解释、典型例子、复习线索和知识点之间的关联。"
             section_count = "3-6"
 
         timestamp_rule = (
@@ -808,7 +809,9 @@ class AISummarizer:
         elif detail == "detailed":
             detail_instruction = "输出要详细，补充背景、逻辑关系、判断依据、例子、常见误区和知识点承接关系"
         else:
-            detail_instruction = "输出要完整但不过度铺开，保留必要解释、复习线索和知识点关联"
+            detail_instruction = (
+                "输出要完整但不过度铺开，保留必要解释、复习线索和知识点关联"
+            )
 
         return (
             "字幕内容（第{segment_index}/{segment_total}段）：\n{text}\n\n"
@@ -997,7 +1000,9 @@ class AISummarizer:
                     current_len = 0
                 start = 0
                 while start < para_len:
-                    end = min(start + max_chars, para_len)
+                    end = self._find_text_boundary(para, start, max_chars)
+                    if end <= start:
+                        end = min(start + max_chars, para_len)
                     chunks.append(para[start:end].strip())
                     start = end
                 continue
@@ -1015,6 +1020,24 @@ class AISummarizer:
             chunks.append("\n\n".join(current))
 
         return [c for c in chunks if c.strip()]
+
+    def _find_text_boundary(self, text: str, start: int, max_chars: int) -> int:
+        """Find a safer split point near max_chars to avoid cutting sentences in half."""
+        hard_end = min(start + max_chars, len(text))
+        if hard_end >= len(text):
+            return len(text)
+        window_start = start + int(max_chars * 0.65)
+        if window_start >= hard_end:
+            return hard_end
+        window = text[window_start:hard_end]
+        matches = list(re.finditer(r"[。！？!?；;\.][\"'”’）)]?\s*", window))
+        if matches:
+            return window_start + matches[-1].end()
+        for sep in ("\n", "，", ",", "、", " "):
+            pos = window.rfind(sep)
+            if pos > 0:
+                return window_start + pos + len(sep)
+        return hard_end
 
     def _get_safe_max_tokens(
         self,
@@ -1225,6 +1248,23 @@ class AISummarizer:
     def _finish_reason_indicates_truncation(self, finish_reason: Optional[str]) -> bool:
         """Treat API-side length stops as definitive truncation signals."""
         return (finish_reason or "").strip().lower() in {"length", "max_tokens"}
+
+    def _merge_continuation_text(self, existing: str, addition: str) -> str:
+        """Append continuation text while removing simple overlap with the existing tail."""
+        base = (existing or "").rstrip()
+        extra = (addition or "").strip()
+        if not base:
+            return extra
+        if not extra:
+            return base
+        max_overlap = min(len(base), len(extra), 1200)
+        for size in range(max_overlap, 80, -1):
+            if base[-size:] == extra[:size]:
+                extra = extra[size:].lstrip()
+                break
+        if not extra:
+            return base
+        return base + "\n\n" + extra
 
     def _should_request_continuation(
         self,
@@ -1483,7 +1523,13 @@ class AISummarizer:
         missing = [img for img in image_markdowns if img and img not in content]
         if not missing:
             return content
-        appendix = ["", "## 关键图示", "", "> 以下截图来自视频关键帧，已保留供复习对照。", ""] + missing
+        appendix = [
+            "",
+            "## 关键图示",
+            "",
+            "> 以下截图来自视频关键帧，已保留供复习对照。",
+            "",
+        ] + missing
         return content.rstrip() + "\n\n" + "\n".join(appendix)
 
     def _finalize_image_note_markdown(
@@ -1628,7 +1674,36 @@ class AISummarizer:
                 )
                 if not merged.get("success"):
                     return merged
-                next_level.append(merged.get("summary", ""))
+                group_summary = merged.get("summary", "")
+                if self.settings.get("auto_continue_summary", True):
+                    finish_reason = merged.get("finish_reason")
+                    rounds = max(
+                        0, int(self.settings.get("continuation_rounds", 1) or 1)
+                    )
+                    for _ in range(rounds):
+                        if not self._should_request_continuation(
+                            group_summary, finish_reason
+                        ):
+                            break
+                        _log("检测到中间汇总可能被截断，正在续写补全...")
+                        cont = self._continue_summary(
+                            group_summary,
+                            title=group_title,
+                            stop_callback=stop_callback,
+                            log_callback=log_callback,
+                        )
+                        if not cont.get("success"):
+                            if cont.get("stopped"):
+                                return cont
+                            break
+                        addition = cont.get("summary", "").strip()
+                        if not addition:
+                            break
+                        group_summary = self._merge_continuation_text(
+                            group_summary, addition
+                        )
+                        finish_reason = cont.get("finish_reason")
+                next_level.append(group_summary)
 
             current_level = [
                 f"## 中间汇总 {i + 1}\n{summary}"
@@ -1755,7 +1830,9 @@ class AISummarizer:
                         raise SummaryStoppedError()
 
                     if response.choices:
-                        finish_reason = getattr(response.choices[0], "finish_reason", None)
+                        finish_reason = getattr(
+                            response.choices[0], "finish_reason", None
+                        )
                         summary = self._clean_model_output(
                             response.choices[0].message.content
                         )
@@ -1879,7 +1956,7 @@ class AISummarizer:
                     addition = cont.get("summary", "").strip()
                     if not addition:
                         break
-                    merged = merged.rstrip() + "\n\n" + addition
+                    merged = self._merge_continuation_text(merged, addition)
                     finish_reason = cont.get("finish_reason")
                 single["summary"] = merged
                 single["finish_reason"] = finish_reason
@@ -1928,6 +2005,33 @@ class AISummarizer:
             if not chunk_result.get("success"):
                 return chunk_result
             chunk_summary = chunk_result.get("summary", "")
+            if auto_continue:
+                finish_reason = chunk_result.get("finish_reason")
+                for _ in range(max(0, continuation_rounds)):
+                    if not self._should_request_continuation(
+                        chunk_summary, finish_reason
+                    ):
+                        break
+                    _log(
+                        f"检测到分段笔记 {idx}/{len(chunks)} 可能被截断，正在续写补全..."
+                    )
+                    cont = self._continue_summary(
+                        chunk_summary,
+                        title=chunk_title,
+                        stop_callback=stop_callback,
+                        log_callback=log_callback,
+                    )
+                    if not cont.get("success"):
+                        if cont.get("stopped"):
+                            return cont
+                        break
+                    addition = cont.get("summary", "").strip()
+                    if not addition:
+                        break
+                    chunk_summary = self._merge_continuation_text(
+                        chunk_summary, addition
+                    )
+                    finish_reason = cont.get("finish_reason")
             partial_summaries.append(chunk_summary)
             chunk_details.append(
                 {
@@ -1997,7 +2101,7 @@ class AISummarizer:
                 addition = cont.get("summary", "").strip()
                 if not addition:
                     break
-                merged = merged.rstrip() + "\n\n" + addition
+                merged = self._merge_continuation_text(merged, addition)
                 finish_reason = cont.get("finish_reason")
             final_result["summary"] = merged
             final_result["finish_reason"] = finish_reason
@@ -2088,8 +2192,7 @@ class AISummarizer:
             result["output_paths"] = saved["output_paths"]
             result["chunk_count"] = summary_result.get("chunk_count", 1)
             self.logger.info(
-                "Summary saved to: "
-                + ", ".join(str(p) for p in result["output_paths"])
+                "Summary saved to: " + ", ".join(str(p) for p in result["output_paths"])
             )
 
         except Exception as e:
@@ -2470,7 +2573,9 @@ class AISummarizer:
                         addition = cont.get("summary", "").strip()
                         if not addition:
                             break
-                        merged_summary = merged_summary.rstrip() + "\n\n" + addition
+                        merged_summary = self._merge_continuation_text(
+                            merged_summary, addition
+                        )
                         finish_reason = cont.get("finish_reason")
 
                 merged_summary = self._finalize_image_note_markdown(
@@ -2611,7 +2716,9 @@ class AISummarizer:
                                 addition = cont.get("summary", "").strip()
                                 if not addition:
                                     break
-                                seg_text = seg_text.rstrip() + "\n\n" + addition
+                                seg_text = self._merge_continuation_text(
+                                    seg_text, addition
+                                )
                                 finish_reason = cont.get("finish_reason")
 
                         seg_text = self._finalize_image_note_markdown(

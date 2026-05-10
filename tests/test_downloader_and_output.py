@@ -73,7 +73,9 @@ class DownloaderAndOutputTests(unittest.TestCase):
             output_dir=str(self.temp_dir / "audio"), settings=settings
         )
 
-        opts = downloader._build_ydl_opts(source_url="https://www.youtube.com/watch?v=1")
+        opts = downloader._build_ydl_opts(
+            source_url="https://www.youtube.com/watch?v=1"
+        )
 
         self.assertEqual(opts["cookiesfrombrowser"], ("edge",))
         self.assertNotIn("cookiefile", opts)
@@ -107,14 +109,16 @@ class DownloaderAndOutputTests(unittest.TestCase):
                 "yt_dlp_site_cookies": {
                     "youtube": "Cookie: SID=abc; HSID=def",
                     "bilibili": "SESSDATA=bili",
-                }
+                },
             }
         )
         downloader = BiliDownloader(
             output_dir=str(self.temp_dir / "audio"), settings=settings
         )
 
-        opts = downloader._build_ydl_opts(source_url="https://www.youtube.com/watch?v=1")
+        opts = downloader._build_ydl_opts(
+            source_url="https://www.youtube.com/watch?v=1"
+        )
 
         self.assertEqual(opts["http_headers"]["Cookie"], "SID=abc; HSID=def")
         self.assertNotIn("cookiefile", opts)
@@ -127,7 +131,7 @@ class DownloaderAndOutputTests(unittest.TestCase):
                 "yt_dlp_site_cookies": {
                     "youtube": "SID=yt",
                     "bilibili": "Cookie: SESSDATA=bili; bili_jct=csrf",
-                }
+                },
             }
         )
         downloader = BiliDownloader(
@@ -147,7 +151,7 @@ class DownloaderAndOutputTests(unittest.TestCase):
                 "yt_dlp_site_cookies": {
                     "youtube": "SID=yt",
                     "bilibili": "SESSDATA=bili",
-                }
+                },
             }
         )
         downloader = BiliDownloader(
@@ -173,7 +177,7 @@ class DownloaderAndOutputTests(unittest.TestCase):
                 "yt_dlp_site_cookies": {
                     "youtube": "SID=yt",
                     "bilibili": "SESSDATA=bili",
-                }
+                },
             }
         )
         downloader = BiliDownloader(
@@ -253,7 +257,9 @@ class DownloaderAndOutputTests(unittest.TestCase):
         old_requests = downloader_module.requests
         old_extract = downloader_module.extract_cookies_from_browser
         downloader_module.requests = FakeRequests
-        downloader_module.extract_cookies_from_browser = lambda browser, logger=None: FakeJar()
+        downloader_module.extract_cookies_from_browser = (
+            lambda browser, logger=None: FakeJar()
+        )
         try:
             data = downloader._fetch_bilibili_view_data("BV1111111111")
         finally:
@@ -295,9 +301,7 @@ class DownloaderAndOutputTests(unittest.TestCase):
 
         settings._normalize_cookie_settings()
 
-        self.assertEqual(
-            settings.get("yt_dlp_site_cookies")["youtube"], "SID=legacy"
-        )
+        self.assertEqual(settings.get("yt_dlp_site_cookies")["youtube"], "SID=legacy")
         self.assertEqual(settings.get("yt_dlp_site_cookies")["bilibili"], "")
         self.assertEqual(settings.get("yt_dlp_cookie_source"), "manual")
         self.assertEqual(settings.get("yt_dlp_cookie_browser"), "chrome")
@@ -372,7 +376,9 @@ class DownloaderAndOutputTests(unittest.TestCase):
         self.assertEqual(parsed["playlist_title"], "认真一拳")
         self.assertEqual(parsed["total"], 2)
         self.assertEqual(parsed["entries"][0]["index"], 1)
-        self.assertEqual(parsed["entries"][0]["url"], "https://www.bilibili.com/video/BV1111111111/")
+        self.assertEqual(
+            parsed["entries"][0]["url"], "https://www.bilibili.com/video/BV1111111111/"
+        )
         self.assertEqual(parsed["entries"][1]["duration"], 457)
 
     def test_maybe_expand_ugc_season_respects_single_episode_mode(self):
@@ -381,8 +387,16 @@ class DownloaderAndOutputTests(unittest.TestCase):
             "is_playlist": True,
             "playlist_title": "合集",
             "entries": [
-                {"index": 1, "title": "第一集", "url": "https://www.bilibili.com/video/BV1111111111/"},
-                {"index": 2, "title": "第二集", "url": "https://www.bilibili.com/video/BV2222222222/"},
+                {
+                    "index": 1,
+                    "title": "第一集",
+                    "url": "https://www.bilibili.com/video/BV1111111111/",
+                },
+                {
+                    "index": 2,
+                    "title": "第二集",
+                    "url": "https://www.bilibili.com/video/BV2222222222/",
+                },
             ],
             "total": 2,
         }
@@ -566,6 +580,27 @@ class DownloaderAndOutputTests(unittest.TestCase):
         rendered = render_document_markdown(document)
         self.assertIn("## 评测对象与核心结论", rendered)
         self.assertIn("## 选型建议", rendered)
+
+    def test_output_repairs_malformed_tables_and_unsafe_images(self):
+        text = (
+            "# 标题\n\n"
+            "## 表格\n\n"
+            "| 项目 | 说明 |\n"
+            "| A | 包含 | 竖线 |\n\n"
+            "![坏图](javascript:alert(1))\n"
+            "![好图](images/中文 图.png)\n"
+        )
+        repaired = repair_markdown(text)
+        self.assertIn("| --- | --- | --- |", repaired)
+
+        document = build_note_document(repaired, title="测试")
+        markdown = render_document_markdown(document)
+        rendered = render_note_html(repaired, title="测试")
+
+        self.assertIn("<table>", rendered)
+        self.assertIn("images/中文 图.png", rendered)
+        self.assertNotIn("javascript:alert", rendered)
+        self.assertNotIn("javascript:alert", markdown)
 
 
 class StubSettings:

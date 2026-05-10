@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>凌一笔记管理后台</title>
+    <link rel="stylesheet" href="/assets/admin.css" />
+  </head>
+  <body data-page="dashboard">
+    <header class="topbar">
+      <div class="brand-row">
+        <div class="brand-mark">凌</div>
+        <div>
+          <h1>凌一笔记管理后台</h1>
+          <p>Cloudflare Pages + Workers + D1</p>
+        </div>
+      </div>
+      <div class="top-actions">
+        <span id="adminName" class="status-pill">检查登录中</span>
+        <button id="refreshAll" class="ghost-btn" type="button">刷新</button>
+        <button id="logoutBtn" class="ghost-btn" type="button">退出</button>
+      </div>
+    </header>
+
+    <main class="dashboard">
+      <section class="panel panel-wide">
+        <div class="panel-head">
+          <div>
+            <h2>生成兑换码 CSV</h2>
+            <p>输入多少数量，下载的 CSV 就包含多少个原始兑换码。D1 只保存哈希，CSV 丢失后无法恢复。</p>
+          </div>
+        </div>
+        <form id="generateForm" class="generate-grid">
+          <label>
+            <span>数量</span>
+            <input id="codeCount" type="number" min="1" max="5000" value="100" required />
+          </label>
+          <label>
+            <span>前缀</span>
+            <input id="codePrefix" value="LYN" maxlength="12" />
+          </label>
+          <label class="note-field">
+            <span>备注</span>
+            <input id="codeNote" placeholder="例如：2026-05 推广批次" />
+          </label>
+          <button class="primary-btn" type="submit">生成并下载 CSV</button>
+        </form>
+        <p id="generateMessage" class="message"></p>
+      </section>
+
+      <section class="panel">
+        <div class="panel-head">
+          <div>
+            <h2>批次</h2>
+            <p>仅展示批次统计，不保存原始 CSV。</p>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>批次</th><th>数量</th><th>已用</th><th>作废</th></tr>
+            </thead>
+            <tbody id="batchesBody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="panel">
+        <div class="panel-head">
+          <div>
+            <h2>普通用户</h2>
+            <p>禁用账号后，会话会立即失效。</p>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>账号</th><th>状态</th><th>设备</th><th>操作</th></tr>
+            </thead>
+            <tbody id="appUsersBody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="panel panel-wide">
+        <div class="panel-head">
+          <div>
+            <h2>兑换码</h2>
+            <p>支持按批次 ID 或兑换码记录 ID 搜索。</p>
+          </div>
+          <div class="filters">
+            <input id="codeQuery" placeholder="搜索 ID 或批次" />
+            <select id="codeStatus">
+              <option value="all">全部</option>
+              <option value="unused">未使用</option>
+              <option value="redeemed">已使用</option>
+              <option value="disabled">已作废</option>
+            </select>
+            <button id="loadCodesBtn" class="ghost-btn" type="button">查询</button>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>记录</th><th>批次</th><th>状态</th><th>用户/设备</th><th>操作</th></tr>
+            </thead>
+            <tbody id="codesBody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="panel panel-wide">
+        <div class="panel-head">
+          <div>
+            <h2>后台账号</h2>
+            <p>第一个账号自动启用，后续账号需要管理员手动启用。</p>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>账号</th><th>角色</th><th>状态</th><th>操作</th></tr>
+            </thead>
+            <tbody id="adminUsersBody"></tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+
+    <script src="/assets/admin.js"></script>
+  </body>
+</html>

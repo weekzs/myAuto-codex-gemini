@@ -41,6 +41,7 @@ def render_note_html(markdown_text: str, title: str = "学习笔记") -> str:
 
 def render_note_html_document(document: NoteDocument) -> str:
     """Render a structured note document to standalone local HTML."""
+    document = _normalize_document_for_html(document)
     body_html, toc_items = _render_body_html(document)
     toc_html = _render_toc(toc_items)
     knowledge_map = _render_knowledge_map(toc_items)
@@ -111,7 +112,9 @@ def write_note_outputs(
     html_path = markdown_path.with_suffix(".html")
     markdown_path.parent.mkdir(parents=True, exist_ok=True)
 
-    document = build_note_document(markdown_text or "", title=title or markdown_path.stem)
+    document = build_note_document(
+        markdown_text or "", title=title or markdown_path.stem
+    )
     canonical_markdown = render_document_markdown(document)
 
     output_paths: List[Path] = []
@@ -168,11 +171,17 @@ def _render_block_html(block: NoteBlock) -> str:
     if block.kind == "paragraph":
         return _render_paragraph(block.text)
     if block.kind == "quote":
-        return f"<blockquote>{render_inline_html(block.text)}</blockquote>"
+        quote = (block.text or "").strip()
+        return f"<blockquote>{render_inline_html(quote)}</blockquote>" if quote else ""
     if block.kind == "list":
+        items_list = [item for item in block.items if str(item or "").strip()]
+        if not items_list:
+            return ""
         tag = "ol" if block.ordered else "ul"
-        class_attr = ' class="ordered-steps"' if block.ordered and len(block.items) >= 2 else ""
-        items = "\n".join(f"<li>{render_inline_html(item)}</li>" for item in block.items)
+        class_attr = (
+            ' class="ordered-steps"' if block.ordered and len(items_list) >= 2 else ""
+        )
+        items = "\n".join(f"<li>{render_inline_html(item)}</li>" for item in items_list)
         return f"<{tag}{class_attr}>\n{items}\n</{tag}>"
     if block.kind == "code":
         language = html.escape(block.language or "text")
@@ -186,14 +195,19 @@ def _render_block_html(block: NoteBlock) -> str:
         return _render_table(block.rows)
     if block.kind == "image":
         alt = html.escape(block.alt or "图片", quote=True)
-        src = html.escape(block.src, quote=True)
-        return f'<figure><img src="{src}" alt="{alt}"><figcaption>{alt}</figcaption></figure>'
+        src = _safe_html_url(block.src)
+        if not src:
+            return ""
+        return f'<figure><img src="{src}" alt="{alt}" loading="lazy"><figcaption>{alt}</figcaption></figure>'
     if block.kind == "hr":
         return "<hr>"
     return ""
 
 
 def _render_paragraph(text: str) -> str:
+    text = (text or "").strip()
+    if not text:
+        return ""
     callout = re.match(r"^\*\*([^*：:]{1,24}[：:])\*\*\s*(.*)$", text or "")
     if not callout:
         return f"<p>{render_inline_html(text)}</p>"
@@ -234,11 +248,17 @@ def _render_paragraph(text: str) -> str:
 def _render_table(rows: list[list[str]]) -> str:
     if not rows:
         return ""
-    header = rows[0]
-    body_rows = rows[1:]
+    width = max(1, max(len(row) for row in rows))
+    normalized_rows = [row + [""] * (width - len(row)) for row in rows]
+    header = normalized_rows[0]
+    body_rows = normalized_rows[1:]
+    if not any(str(cell or "").strip() for row in normalized_rows for cell in row):
+        return ""
     header_html = "".join(f"<th>{render_inline_html(cell)}</th>" for cell in header)
     body_html = "\n".join(
-        "<tr>" + "".join(f"<td>{render_inline_html(cell)}</td>" for cell in row) + "</tr>"
+        "<tr>"
+        + "".join(f"<td>{render_inline_html(cell)}</td>" for cell in row)
+        + "</tr>"
         for row in body_rows
     )
     return (
@@ -249,6 +269,58 @@ def _render_table(rows: list[list[str]]) -> str:
     )
 
 
+def _normalize_document_for_html(document: NoteDocument) -> NoteDocument:
+    title = (document.title or "学习笔记").strip() or "学习笔记"
+    blocks: list[NoteBlock] = []
+    for block in document.blocks or []:
+        if (
+            block.kind in {"paragraph", "quote", "heading"}
+            and not (block.text or "").strip()
+        ):
+            continue
+        if block.kind == "list":
+            items = [
+                str(item or "").strip()
+                for item in block.items
+                if str(item or "").strip()
+            ]
+            if not items:
+                continue
+            blocks.append(NoteBlock(kind="list", ordered=block.ordered, items=items))
+            continue
+        if block.kind == "table":
+            rows = _normalize_table_rows(block.rows)
+            if rows:
+                blocks.append(NoteBlock(kind="table", rows=rows))
+            continue
+        if block.kind == "image":
+            src = _safe_html_url(block.src)
+            if src:
+                blocks.append(NoteBlock(kind="image", alt=block.alt or "图片", src=src))
+            continue
+        blocks.append(block)
+    return NoteDocument(title=title, blocks=blocks)
+
+
+def _normalize_table_rows(rows: list[list[str]]) -> list[list[str]]:
+    if not rows:
+        return []
+    width = max(1, max(len(row) for row in rows))
+    normalized = [
+        [str(cell or "").strip() for cell in row] + [""] * (width - len(row))
+        for row in rows
+    ]
+    return normalized if any(cell for row in normalized for cell in row) else []
+
+
+def _safe_html_url(url: str) -> str:
+    raw = (url or "").strip().replace("\\", "/")
+    if not raw or re.match(r"(?i)^javascript:", raw):
+        return ""
+    raw = re.sub(r"[\x00-\x1f\x7f]", "", raw)
+    return html.escape(raw, quote=True)
+
+
 def _render_toc(toc_items: list[dict]) -> str:
     if not toc_items:
         return ""
@@ -257,7 +329,7 @@ def _render_toc(toc_items: list[dict]) -> str:
         indent = max(0, int(item["level"]) - 2)
         items.append(
             f'<li class="toc-level-{indent}"><a href="#{item["id"]}">'
-            f'{html.escape(item["title"])}</a></li>'
+            f"{html.escape(item['title'])}</a></li>"
         )
     return '<ul class="toc-list">\n' + "\n".join(items) + "\n</ul>"
 
@@ -272,7 +344,7 @@ def _render_knowledge_map(toc_items: list[dict]) -> str:
         relation = f"接下来：{next_item['title'][:18]}" if next_item else "收束本节要点"
         cards.append(
             '<article class="flow-node">'
-            f'<h3>{html.escape(item["title"])}</h3>'
+            f"<h3>{html.escape(item['title'])}</h3>"
             f"<p>{html.escape(relation)}</p>"
             "</article>"
         )
@@ -280,9 +352,7 @@ def _render_knowledge_map(toc_items: list[dict]) -> str:
         '<section class="note-visual" id="knowledge-map" aria-label="知识路径">'
         '<div class="visual-header"><strong>知识路径</strong>'
         "<span>按阅读顺序串联核心内容</span></div>"
-        '<div class="knowledge-flow">'
-        + "".join(cards)
-        + "</div></section>"
+        '<div class="knowledge-flow">' + "".join(cards) + "</div></section>"
     )
 
 

@@ -1,0 +1,4 @@
+/admin/login /admin/login/index.html 200
+/admin/register /admin/register/index.html 200
+/admin /admin/index.html 200
+/admin/* /admin/index.html 200

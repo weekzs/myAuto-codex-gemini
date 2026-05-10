@@ -38,8 +38,17 @@ ENV/
 data/cache/
 data/summaries/
 data/activation/
+output/
 logs/
 *.log
+qa-log.md
+
+# Node / Cloudflare
+node_modules/
+.wrangler/
+.dev.vars
+deploy/cloudflare/**/.wrangler/
+deploy/cloudflare/**/node_modules/
 
 # Ruff
 .ruff_cache/

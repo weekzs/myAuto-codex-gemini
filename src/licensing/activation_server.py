@@ -16,10 +16,12 @@ from typing import Any
 from src.licensing.activation_token import issue_activation_token
 
 
-DEFAULT_DB_PATH = "activation_codes.sqlite3"
+DEFAULT_DB_PATH = "data/activation/activation_codes.sqlite3"
 DEFAULT_EXPORT_DIR = "data/activation/exports"
 SESSION_COOKIE = "lingyi_admin_session"
-SESSION_TTL_SECONDS = 7 * 24 * 60 * 60
+SESSION_TTL_SECONDS = (
+    int(os.environ.get("LINGYI_ADMIN_SESSION_DAYS", "7") or "7") * 24 * 60 * 60
+)
 PASSWORD_ITERATIONS = 240_000
 
 
@@ -205,7 +207,9 @@ def add_redeem_code(
     return code_id
 
 
-def generate_redeem_code(prefix: str = "LYN", groups: int = 4, group_size: int = 4) -> str:
+def generate_redeem_code(
+    prefix: str = "LYN", groups: int = 4, group_size: int = 4
+) -> str:
     alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
     chunks = [
         "".join(secrets.choice(alphabet) for _ in range(group_size))
@@ -290,7 +294,9 @@ class ActivationService:
         app_version = str(app_version or "").strip()
 
         if not normalized_code or not machine_id or not product_id:
-            return ServerActivationResult(False, "兑换码无效，请检查后重试。", error_code="invalid_code")
+            return ServerActivationResult(
+                False, "兑换码无效，请检查后重试。", error_code="invalid_code"
+            )
 
         now = _now()
         code_hash = hash_redeem_code(normalized_code, self.pepper)
@@ -304,11 +310,15 @@ class ActivationService:
 
             if row is None:
                 conn.rollback()
-                return ServerActivationResult(False, "兑换码无效，请检查后重试。", error_code="invalid_code")
+                return ServerActivationResult(
+                    False, "兑换码无效，请检查后重试。", error_code="invalid_code"
+                )
 
             if row["disabled_at"]:
                 conn.rollback()
-                return ServerActivationResult(False, "该兑换码已作废。", error_code="disabled_code")
+                return ServerActivationResult(
+                    False, "该兑换码已作废。", error_code="disabled_code"
+                )
 
             row_machine_id = row["machine_id"] or ""
             row_product_id = row["product_id"] or ""
@@ -321,7 +331,9 @@ class ActivationService:
                 )
             if row_product_id and row_product_id != product_id:
                 conn.rollback()
-                return ServerActivationResult(False, "兑换码无效，请检查后重试。", error_code="invalid_code")
+                return ServerActivationResult(
+                    False, "兑换码无效，请检查后重试。", error_code="invalid_code"
+                )
 
             payload = {
                 "machine_id": machine_id,
@@ -349,7 +361,12 @@ class ActivationService:
 
 
 class AdminService:
-    def __init__(self, db_path: str | Path, pepper: str = "", export_dir: str | Path = DEFAULT_EXPORT_DIR):
+    def __init__(
+        self,
+        db_path: str | Path,
+        pepper: str = "",
+        export_dir: str | Path = DEFAULT_EXPORT_DIR,
+    ):
         self.db_path = Path(db_path)
         self.pepper = pepper
         self.export_dir = Path(export_dir)
@@ -368,16 +385,24 @@ class AdminService:
     def register(self, username: str, password: str) -> AdminResult:
         username = _normalize_username(username)
         if len(username) < 3 or len(username) > 40:
-            return AdminResult(False, "账号长度需要在 3-40 个字符之间。", error_code="bad_username")
+            return AdminResult(
+                False, "账号长度需要在 3-40 个字符之间。", error_code="bad_username"
+            )
         if not all(ch.isalnum() or ch in "._@-" for ch in username):
-            return AdminResult(False, "账号只能包含字母、数字、点、下划线、@ 和横杠。", error_code="bad_username")
+            return AdminResult(
+                False,
+                "账号只能包含字母、数字、点、下划线、@ 和横杠。",
+                error_code="bad_username",
+            )
         if len(str(password or "")) < 6:
             return AdminResult(False, "密码至少需要 6 位。", error_code="bad_password")
 
         now = _now()
         user_id = secrets.token_hex(8)
         with self._connect() as conn:
-            first_user = not bool(conn.execute("SELECT 1 FROM admin_users LIMIT 1").fetchone())
+            first_user = not bool(
+                conn.execute("SELECT 1 FROM admin_users LIMIT 1").fetchone()
+            )
             try:
                 conn.execute(
                     """
@@ -398,7 +423,11 @@ class AdminService:
             except sqlite3.IntegrityError:
                 return AdminResult(False, "该账号已存在。", error_code="duplicate_user")
 
-        message = "注册成功，已自动启用管理员账号。" if first_user else "注册成功，请等待管理员启用。"
+        message = (
+            "注册成功，已自动启用管理员账号。"
+            if first_user
+            else "注册成功，请等待管理员启用。"
+        )
         return AdminResult(True, message, {"id": user_id, "enabled": first_user})
 
     def login(self, username: str, password: str) -> AdminResult:
@@ -410,9 +439,13 @@ class AdminService:
                 (username,),
             ).fetchone()
             if row is None or not _verify_password(password, row["password_hash"]):
-                return AdminResult(False, "账号或密码错误。", error_code="bad_credentials")
+                return AdminResult(
+                    False, "账号或密码错误。", error_code="bad_credentials"
+                )
             if not row["enabled"]:
-                return AdminResult(False, "账号尚未启用，请联系管理员。", error_code="disabled_user")
+                return AdminResult(
+                    False, "账号尚未启用，请联系管理员。", error_code="disabled_user"
+                )
 
             old_session = row["current_session_id"] or ""
             if old_session:
@@ -533,7 +566,9 @@ class AdminService:
 
     def enable_user(self, user_id: str, enabled: bool = True) -> AdminResult:
         with self._connect() as conn:
-            row = conn.execute("SELECT id FROM admin_users WHERE id = ?", (user_id,)).fetchone()
+            row = conn.execute(
+                "SELECT id FROM admin_users WHERE id = ?", (user_id,)
+            ).fetchone()
             if row is None:
                 return AdminResult(False, "账号不存在。", error_code="missing_user")
             conn.execute(
@@ -565,7 +600,9 @@ class AdminService:
         except Exception:
             count = 0
         if count < 1 or count > 10_000:
-            return AdminResult(False, "生成数量需要在 1-10000 之间。", error_code="bad_count")
+            return AdminResult(
+                False, "生成数量需要在 1-10000 之间。", error_code="bad_count"
+            )
 
         prefix = _normalize_prefix(prefix)
         batch_id = secrets.token_hex(8)
@@ -581,7 +618,15 @@ class AdminService:
                     (id, prefix, requested_count, note, created_by, created_at, csv_path)
                 VALUES (?, ?, ?, ?, ?, ?, ?)
                 """,
-                (batch_id, prefix, count, str(note or "").strip(), created_by, now, str(csv_path)),
+                (
+                    batch_id,
+                    prefix,
+                    count,
+                    str(note or "").strip(),
+                    created_by,
+                    now,
+                    str(csv_path),
+                ),
             )
             for _ in range(count):
                 code = generate_redeem_code(prefix=prefix)
@@ -670,7 +715,9 @@ class AdminService:
 
     def disable_code(self, code_id: str, reason: str = "") -> AdminResult:
         with self._connect() as conn:
-            row = conn.execute("SELECT id FROM redeem_codes WHERE id = ?", (code_id,)).fetchone()
+            row = conn.execute(
+                "SELECT id FROM redeem_codes WHERE id = ?", (code_id,)
+            ).fetchone()
             if row is None:
                 return AdminResult(False, "兑换码不存在。", error_code="missing_code")
             conn.execute(
@@ -708,12 +755,20 @@ class AccountService:
         with _open_db(self.db_path, row_factory=True) as conn:
             yield conn
 
-    def _validate_account_input(self, username: str, password: str) -> AdminResult | None:
+    def _validate_account_input(
+        self, username: str, password: str
+    ) -> AdminResult | None:
         username = _normalize_username(username)
         if len(username) < 3 or len(username) > 40:
-            return AdminResult(False, "账号长度需要在 3-40 个字符之间。", error_code="bad_username")
+            return AdminResult(
+                False, "账号长度需要在 3-40 个字符之间。", error_code="bad_username"
+            )
         if not all(ch.isalnum() or ch in "._@-" for ch in username):
-            return AdminResult(False, "账号只能包含字母、数字、点、下划线、@ 和横杠。", error_code="bad_username")
+            return AdminResult(
+                False,
+                "账号只能包含字母、数字、点、下划线、@ 和横杠。",
+                error_code="bad_username",
+            )
         if len(str(password or "")) < 6:
             return AdminResult(False, "密码至少需要 6 位。", error_code="bad_password")
         return None
@@ -737,7 +792,9 @@ class AccountService:
         app_version: str,
     ) -> str:
         now = _now()
-        row = conn.execute("SELECT current_session_id FROM app_users WHERE id = ?", (user_id,)).fetchone()
+        row = conn.execute(
+            "SELECT current_session_id FROM app_users WHERE id = ?", (user_id,)
+        ).fetchone()
         old_session = row["current_session_id"] if row else ""
         if old_session:
             conn.execute(
@@ -795,7 +852,9 @@ class AccountService:
         product_id = str(product_id or "").strip()
         app_version = str(app_version or "").strip()
         if not normalized_code or not machine_id or not product_id:
-            return AdminResult(False, "兑换码无效，请检查后重试。", error_code="invalid_code")
+            return AdminResult(
+                False, "兑换码无效，请检查后重试。", error_code="invalid_code"
+            )
 
         now = _now()
         with self._connect() as conn:
@@ -814,7 +873,9 @@ class AccountService:
             ).fetchone()
             if code_row is None or code_row["disabled_at"]:
                 conn.rollback()
-                return AdminResult(False, "兑换码无效，请检查后重试。", error_code="invalid_code")
+                return AdminResult(
+                    False, "兑换码无效，请检查后重试。", error_code="invalid_code"
+                )
             if code_row["redeemed_at"] or code_row["account_user_id"]:
                 conn.rollback()
                 return AdminResult(False, "该兑换码已被使用。", error_code="code_used")
@@ -846,7 +907,9 @@ class AccountService:
                 product_id=product_id,
                 app_version=app_version,
             )
-            user_row = conn.execute("SELECT * FROM app_users WHERE id = ?", (user_id,)).fetchone()
+            user_row = conn.execute(
+                "SELECT * FROM app_users WHERE id = ?", (user_id,)
+            ).fetchone()
             conn.commit()
 
         return AdminResult(
@@ -877,13 +940,19 @@ class AccountService:
 
         with self._connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
-            row = conn.execute("SELECT * FROM app_users WHERE username = ?", (username,)).fetchone()
+            row = conn.execute(
+                "SELECT * FROM app_users WHERE username = ?", (username,)
+            ).fetchone()
             if row is None or not _verify_password(password, row["password_hash"]):
                 conn.rollback()
-                return AdminResult(False, "账号或密码错误。", error_code="bad_credentials")
+                return AdminResult(
+                    False, "账号或密码错误。", error_code="bad_credentials"
+                )
             if not row["enabled"]:
                 conn.rollback()
-                return AdminResult(False, "账号已停用，请联系管理员。", error_code="account_disabled")
+                return AdminResult(
+                    False, "账号已停用，请联系管理员。", error_code="account_disabled"
+                )
 
             session_token = self._create_session(
                 conn,
@@ -892,7 +961,9 @@ class AccountService:
                 product_id=product_id,
                 app_version=app_version,
             )
-            user_row = conn.execute("SELECT * FROM app_users WHERE id = ?", (row["id"],)).fetchone()
+            user_row = conn.execute(
+                "SELECT * FROM app_users WHERE id = ?", (row["id"],)
+            ).fetchone()
             conn.commit()
 
         return AdminResult(
@@ -905,7 +976,9 @@ class AccountService:
             },
         )
 
-    def verify_session(self, *, session_token: str, machine_id: str, product_id: str) -> AdminResult:
+    def verify_session(
+        self, *, session_token: str, machine_id: str, product_id: str
+    ) -> AdminResult:
         session_token = str(session_token or "").strip()
         machine_id = str(machine_id or "").strip()
         product_id = str(product_id or "").strip()
@@ -923,18 +996,35 @@ class AccountService:
                 (_hash_session_token(session_token),),
             ).fetchone()
             if row is None:
-                return AdminResult(False, "登录状态已失效，请重新登录。", error_code="invalid_session")
+                return AdminResult(
+                    False, "登录状态已失效，请重新登录。", error_code="invalid_session"
+                )
             if not row["enabled"]:
-                return AdminResult(False, "账号已停用，请联系管理员。", error_code="account_disabled")
+                return AdminResult(
+                    False, "账号已停用，请联系管理员。", error_code="account_disabled"
+                )
             if row["revoked_at"] or row["current_session_id"] != row["id"]:
-                return AdminResult(False, "账号已在其他设备登录，请重新登录。", error_code="session_replaced")
+                return AdminResult(
+                    False,
+                    "账号已在其他设备登录，请重新登录。",
+                    error_code="session_replaced",
+                )
             if row["machine_id"] != machine_id:
-                return AdminResult(False, "登录状态与当前设备不匹配，请重新登录。", error_code="device_mismatch")
+                return AdminResult(
+                    False,
+                    "登录状态与当前设备不匹配，请重新登录。",
+                    error_code="device_mismatch",
+                )
             if row["product_id"] != product_id:
-                return AdminResult(False, "登录状态无效，请重新登录。", error_code="product_mismatch")
+                return AdminResult(
+                    False, "登录状态无效，请重新登录。", error_code="product_mismatch"
+                )
 
             now = _now()
-            conn.execute("UPDATE app_sessions SET last_seen_at = ? WHERE id = ?", (now, row["id"]))
+            conn.execute(
+                "UPDATE app_sessions SET last_seen_at = ? WHERE id = ?",
+                (now, row["id"]),
+            )
             conn.commit()
 
         return AdminResult(
@@ -963,7 +1053,10 @@ class AccountService:
                 (_hash_session_token(session_token),),
             ).fetchone()
             if row is not None:
-                conn.execute("UPDATE app_sessions SET revoked_at = ? WHERE id = ?", (now, row["id"]))
+                conn.execute(
+                    "UPDATE app_sessions SET revoked_at = ? WHERE id = ?",
+                    (now, row["id"]),
+                )
                 conn.execute(
                     "UPDATE app_users SET current_session_id = NULL WHERE current_session_id = ?",
                     (row["id"],),
@@ -1000,16 +1093,24 @@ class AccountService:
     def set_enabled(self, user_id: str, enabled: bool) -> AdminResult:
         now = _now()
         with self._connect() as conn:
-            row = conn.execute("SELECT id FROM app_users WHERE id = ?", (user_id,)).fetchone()
+            row = conn.execute(
+                "SELECT id FROM app_users WHERE id = ?", (user_id,)
+            ).fetchone()
             if row is None:
                 return AdminResult(False, "用户不存在。", error_code="missing_user")
-            conn.execute("UPDATE app_users SET enabled = ? WHERE id = ?", (1 if enabled else 0, user_id))
+            conn.execute(
+                "UPDATE app_users SET enabled = ? WHERE id = ?",
+                (1 if enabled else 0, user_id),
+            )
             if not enabled:
                 conn.execute(
                     "UPDATE app_sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL",
                     (now, user_id),
                 )
-                conn.execute("UPDATE app_users SET current_session_id = NULL WHERE id = ?", (user_id,))
+                conn.execute(
+                    "UPDATE app_users SET current_session_id = NULL WHERE id = ?",
+                    (user_id,),
+                )
             conn.commit()
         return AdminResult(True, "用户状态已更新。")
 
@@ -1259,7 +1360,13 @@ def create_app(
     export_dir: str | Path | None = None,
 ):
     from fastapi import FastAPI, HTTPException, Request
-    from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
+    from fastapi.responses import (
+        FileResponse,
+        HTMLResponse,
+        JSONResponse,
+        RedirectResponse,
+        Response,
+    )
     from pydantic import BaseModel
 
     class ActivationRequest(BaseModel):
@@ -1306,7 +1413,9 @@ def create_app(
     db = db_path or os.environ.get("LINGYI_ACTIVATION_DB", DEFAULT_DB_PATH)
     key = private_key_pem or load_private_key_from_env()
     pepper = os.environ.get("LINGYI_CODE_HASH_PEPPER", "")
-    exports = export_dir or os.environ.get("LINGYI_ACTIVATION_EXPORT_DIR", DEFAULT_EXPORT_DIR)
+    exports = export_dir or os.environ.get(
+        "LINGYI_ACTIVATION_EXPORT_DIR", DEFAULT_EXPORT_DIR
+    )
     service = ActivationService(db, key, pepper=pepper)
     admin = AdminService(db, pepper=pepper, export_dir=exports)
     account_service = AccountService(db, pepper=pepper)
@@ -1404,7 +1513,11 @@ def create_app(
     @app.post("/api/v1/account/logout")
     def account_logout(request: AccountLogoutRequest):
         result = account_service.logout(session_token=request.session_token)
-        return {"ok": result.ok, "message": result.message, "error_code": result.error_code}
+        return {
+            "ok": result.ok,
+            "message": result.message,
+            "error_code": result.error_code,
+        }
 
     @app.get("/admin/register", response_class=HTMLResponse)
     def register_page():
@@ -1471,7 +1584,11 @@ def create_app(
     def enable_user(user_id: str, request: Request):
         require_admin(request)
         result = admin.enable_user(user_id, True)
-        return {"ok": result.ok, "message": result.message, "error_code": result.error_code}
+        return {
+            "ok": result.ok,
+            "message": result.message,
+            "error_code": result.error_code,
+        }
 
     @app.get("/admin/api/app-users")
     def app_users(request: Request):
@@ -1482,13 +1599,21 @@ def create_app(
     def enable_app_user(user_id: str, request: Request):
         require_admin(request)
         result = account_service.set_enabled(user_id, True)
-        return {"ok": result.ok, "message": result.message, "error_code": result.error_code}
+        return {
+            "ok": result.ok,
+            "message": result.message,
+            "error_code": result.error_code,
+        }
 
     @app.post("/admin/api/app-users/{user_id}/disable")
     def disable_app_user(user_id: str, request: Request):
         require_admin(request)
         result = account_service.set_enabled(user_id, False)
-        return {"ok": result.ok, "message": result.message, "error_code": result.error_code}
+        return {
+            "ok": result.ok,
+            "message": result.message,
+            "error_code": result.error_code,
+        }
 
     @app.post("/admin/api/codes/generate")
     def generate_codes(request_body: GenerateCodesRequest, request: Request):
@@ -1509,7 +1634,10 @@ def create_app(
     @app.get("/admin/api/codes")
     def codes(request: Request, query: str = "", status: str = "all", limit: int = 200):
         require_admin(request)
-        return {"ok": True, "codes": admin.list_codes(query=query, status=status, limit=limit)}
+        return {
+            "ok": True,
+            "codes": admin.list_codes(query=query, status=status, limit=limit),
+        }
 
     @app.get("/admin/api/batches")
     def batches(request: Request):
@@ -1528,7 +1656,11 @@ def create_app(
     def disable_code(code_id: str, request_body: DisableCodeRequest, request: Request):
         require_admin(request)
         result = admin.disable_code(code_id, request_body.reason)
-        return {"ok": result.ok, "message": result.message, "error_code": result.error_code}
+        return {
+            "ok": result.ok,
+            "message": result.message,
+            "error_code": result.error_code,
+        }
 
     return app
 

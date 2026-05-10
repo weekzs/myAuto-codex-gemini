@@ -28,6 +28,9 @@ class BaseASR:
         self.audio_path = audio_path
         self.file_binary = None
         self.crc32_hex = None
+        env_cache = os.environ.get("LINGYI_ASR_USE_CACHE")
+        if env_cache is not None:
+            use_cache = str(env_cache).strip().lower() in ("1", "true", "yes", "on")
         self.use_cache = use_cache
         self._stop_callback = stop_callback
         self._stop_requested = False

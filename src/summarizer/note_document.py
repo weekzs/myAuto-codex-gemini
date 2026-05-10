@@ -11,7 +11,9 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 import html
 import re
+from pathlib import PurePosixPath
 from typing import List
+from urllib.parse import quote, urlsplit, urlunsplit
 
 from src.summarizer.markdown_sanitizer import repair_markdown
 
@@ -104,15 +106,21 @@ def build_note_document(markdown_text: str, title: str = "学习笔记") -> Note
         plain_heading = _plain_heading_text(stripped)
         if plain_heading:
             level = 2 if plain_heading in {"总结", "结语", "核心收获"} else 3
-            doc.blocks.append(NoteBlock(kind="heading", level=level, text=plain_heading))
+            doc.blocks.append(
+                NoteBlock(kind="heading", level=level, text=plain_heading)
+            )
             i += 1
             continue
 
-        image = re.match(r"^!\[([^\]]*)\]\(([^)]+)\)\s*$", stripped)
+        image = re.match(r"^!\[([^\]]*)\]\((.+)\)\s*$", stripped)
         if image:
             doc.blocks.append(
                 NoteBlock(kind="image", alt=image.group(1), src=image.group(2).strip())
             )
+            i += 1
+            continue
+
+        if stripped.startswith("!["):
             i += 1
             continue
 
@@ -175,28 +183,38 @@ def render_document_markdown(document: NoteDocument) -> str:
     for block in document.blocks:
         if block.kind == "heading":
             level = max(2, min(6, block.level or 2))
-            lines += [f"{'#' * level} {block.text}", ""]
+            heading_text = _escape_markdown_inline(block.text)
+            if heading_text:
+                lines += [f"{'#' * level} {heading_text}", ""]
         elif block.kind == "paragraph":
-            lines += [block.text, ""]
+            paragraph = (block.text or "").strip()
+            if paragraph:
+                lines += [paragraph, ""]
         elif block.kind == "quote":
             for line in block.text.splitlines() or [block.text]:
-                lines.append(f"> {line}")
+                lines.append(f"> {line.strip()}" if line.strip() else ">")
             lines.append("")
         elif block.kind == "list":
             for idx, item in enumerate(block.items, start=1):
                 marker = f"{idx}." if block.ordered else "-"
-                lines.append(f"{marker} {item}")
+                item_text = _escape_list_item(item)
+                if item_text:
+                    lines.append(f"{marker} {item_text}")
             lines.append("")
         elif block.kind == "code":
-            lines.append(f"```{block.language}".rstrip())
+            fence = _choose_code_fence(block.text or "")
+            language = _clean_code_language(block.language)
+            lines.append(f"{fence}{language}".rstrip())
             if block.text:
                 lines.extend(block.text.splitlines())
-            lines += ["```", ""]
+            lines += [fence, ""]
         elif block.kind == "table":
             lines.extend(_render_markdown_table(block.rows))
             lines.append("")
         elif block.kind == "image":
-            lines += [f"![{block.alt}]({block.src})", ""]
+            src = _safe_markdown_url(block.src)
+            if src:
+                lines += [f"![{_escape_markdown_alt(block.alt)}]({src})", ""]
         elif block.kind == "hr":
             lines += ["---", ""]
     return "\n".join(lines).strip() + "\n"
@@ -314,7 +332,7 @@ def _parse_table_rows(table_lines: List[str]) -> List[List[str]]:
             r"^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)+\|?\s*$", line
         ):
             continue
-        cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
+        cells = [cell.strip() for cell in _split_table_cells(line)]
         rows.append(cells)
     if not rows:
         return []
@@ -325,14 +343,84 @@ def _parse_table_rows(table_lines: List[str]) -> List[List[str]]:
 def _render_markdown_table(rows: List[List[str]]) -> List[str]:
     if not rows:
         return []
-    header = rows[0]
+    width = max(len(row) for row in rows)
+    normalized = [row + [""] * (width - len(row)) for row in rows]
+    header = [_escape_markdown_table_cell(cell) for cell in normalized[0]]
     output = [
         "| " + " | ".join(header) + " |",
         "| " + " | ".join("---" for _ in header) + " |",
     ]
-    for row in rows[1:]:
-        output.append("| " + " | ".join(row) + " |")
+    for row in normalized[1:]:
+        output.append(
+            "| " + " | ".join(_escape_markdown_table_cell(cell) for cell in row) + " |"
+        )
     return output
+
+
+def _split_table_cells(line: str) -> List[str]:
+    cells: List[str] = []
+    current: list[str] = []
+    escaped = False
+    for char in line.strip().strip("|"):
+        if escaped:
+            current.append(char)
+            escaped = False
+            continue
+        if char == "\\":
+            current.append(char)
+            escaped = True
+            continue
+        if char == "|":
+            cells.append("".join(current))
+            current = []
+        else:
+            current.append(char)
+    cells.append("".join(current))
+    return cells
+
+
+def _escape_markdown_inline(text: str) -> str:
+    return re.sub(r"\s+", " ", text or "").strip().replace("#", "\\#")
+
+
+def _escape_list_item(text: str) -> str:
+    item = re.sub(r"\s+", " ", text or "").strip()
+    return re.sub(r"^(\d+[.、]|[-*+])\s+", r"\\\1 ", item)
+
+
+def _escape_markdown_alt(text: str) -> str:
+    return (text or "图片").replace("[", "\\[").replace("]", "\\]").strip() or "图片"
+
+
+def _escape_markdown_table_cell(text: str) -> str:
+    cell = re.sub(r"\s+", " ", text or "").strip()
+    return cell.replace("|", "\\|")
+
+
+def _clean_code_language(language: str) -> str:
+    language = re.sub(r"[^A-Za-z0-9_.+-]", "", language or "")
+    return language[:32]
+
+
+def _choose_code_fence(code: str) -> str:
+    longest = 0
+    for match in re.finditer(r"`{3,}", code or ""):
+        longest = max(longest, len(match.group(0)))
+    return "`" * max(3, longest + 1)
+
+
+def _safe_markdown_url(url: str) -> str:
+    raw = (url or "").strip().replace("\\", "/")
+    if not raw:
+        return ""
+    if re.match(r"(?i)^javascript:", raw):
+        return ""
+    split = urlsplit(raw)
+    if split.scheme in {"http", "https"}:
+        path = quote(split.path, safe="/-._~%")
+        query = quote(split.query, safe="=&?/-._~%")
+        return urlunsplit((split.scheme, split.netloc, path, query, split.fragment))
+    return quote(str(PurePosixPath(raw)), safe="/-._~%")
 
 
 def _dedupe_neighbor_blocks(blocks: List[NoteBlock]) -> List[NoteBlock]:
@@ -367,5 +455,5 @@ def render_inline_html(text: str) -> str:
 def _render_safe_link(label: str, href: str) -> str:
     href = html.unescape(href).strip()
     if re.match(r"(?i)^\s*javascript:", href):
-        return f"{label} ({html.escape(href)})"
+        return html.escape(label)
     return f'<a href="{html.escape(href, quote=True)}">{label}</a>'

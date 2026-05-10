@@ -7,6 +7,7 @@ from PyQt6.QtWidgets import (
     QApplication,
     QDialog,
     QFrame,
+    QGridLayout,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -56,8 +57,8 @@ class AccountDialog(QDialog):
 
         self.setWindowTitle("账号登录")
         self.setModal(True)
-        self.setMinimumSize(480, 540)
-        self.resize(500, 580)
+        self.setMinimumSize(740, 500)
+        self.resize(780, 540)
 
         self._setup_ui()
         if initial_mode == "register":
@@ -67,25 +68,91 @@ class AccountDialog(QDialog):
 
     def _setup_ui(self):
         root = QVBoxLayout(self)
-        root.setContentsMargins(22, 22, 22, 22)
+        root.setContentsMargins(18, 18, 18, 18)
         root.setSpacing(0)
 
-        card = QFrame()
-        card.setObjectName("accountDialogCard")
-        card_layout = QVBoxLayout(card)
-        card_layout.setContentsMargins(30, 28, 30, 26)
-        card_layout.setSpacing(14)
+        shell = QFrame()
+        shell.setObjectName("accountDialogCard")
+        shell_layout = QHBoxLayout(shell)
+        shell_layout.setContentsMargins(0, 0, 0, 0)
+        shell_layout.setSpacing(0)
+
+        shell_layout.addWidget(self._build_brand_panel())
+        shell_layout.addWidget(self._build_form_panel(), 1)
+        root.addWidget(shell)
+
+    def _build_brand_panel(self) -> QFrame:
+        panel = QFrame()
+        panel.setObjectName("accountBrandPanel")
+        panel.setMinimumWidth(250)
+        panel.setMaximumWidth(270)
+
+        layout = QVBoxLayout(panel)
+        layout.setContentsMargins(28, 30, 24, 28)
+        layout.setSpacing(18)
 
         title = QLabel("凌一笔记")
-        title.setObjectName("accountDialogTitle")
-        title.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        card_layout.addWidget(title)
+        title.setObjectName("accountBrandTitle")
+        layout.addWidget(title)
 
-        self.hint_label = QLabel("登录账号后即可开始生成笔记")
+        subtitle = QLabel("登录账号后使用生成笔记功能")
+        subtitle.setObjectName("accountBrandSubtitle")
+        subtitle.setWordWrap(True)
+        layout.addWidget(subtitle)
+
+        features = [
+            "未登录也能进入主界面",
+            "开始生成前联网校验账号",
+            "同账号新设备登录会让旧会话失效",
+        ]
+        for text in features:
+            item = QLabel(f"• {text}")
+            item.setObjectName("accountBrandItem")
+            item.setWordWrap(True)
+            layout.addWidget(item)
+
+        layout.addStretch(1)
+
+        contact_hint = QLabel("兑换码咨询 QQ 群")
+        contact_hint.setObjectName("accountBrandContact")
+        layout.addWidget(contact_hint)
+
+        group_row = QHBoxLayout()
+        group_row.setContentsMargins(0, 0, 0, 0)
+        group_row.setSpacing(8)
+
+        self.contact_group_entry = QLineEdit(self.CONTACT_GROUP)
+        self.contact_group_entry.setObjectName("copyableContact")
+        self.contact_group_entry.setReadOnly(True)
+        self.contact_group_entry.setCursorPosition(0)
+        self.contact_group_entry.setMinimumHeight(34)
+        group_row.addWidget(self.contact_group_entry, 1)
+
+        copy_btn = QPushButton("复制")
+        copy_btn.setObjectName("quickButton")
+        copy_btn.setMinimumWidth(66)
+        copy_btn.clicked.connect(self._copy_contact_group)
+        group_row.addWidget(copy_btn)
+        layout.addLayout(group_row)
+
+        return panel
+
+    def _build_form_panel(self) -> QFrame:
+        panel = QFrame()
+        panel.setObjectName("accountFormPanel")
+
+        layout = QVBoxLayout(panel)
+        layout.setContentsMargins(32, 30, 32, 28)
+        layout.setSpacing(16)
+
+        self.form_title = QLabel("欢迎回来")
+        self.form_title.setObjectName("accountDialogTitle")
+        layout.addWidget(self.form_title)
+
+        self.hint_label = QLabel("输入账号和密码继续使用。")
         self.hint_label.setObjectName("accountDialogSubtitle")
-        self.hint_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.hint_label.setWordWrap(True)
-        card_layout.addWidget(self.hint_label)
+        layout.addWidget(self.hint_label)
 
         mode_bar = QFrame()
         mode_bar.setObjectName("accountModeBar")
@@ -99,34 +166,32 @@ class AccountDialog(QDialog):
         self.login_tab_btn.clicked.connect(self._show_login)
         mode_layout.addWidget(self.login_tab_btn)
 
-        self.register_tab_btn = QPushButton("注册")
+        self.register_tab_btn = QPushButton("兑换码注册")
         self.register_tab_btn.setObjectName("accountModeTab")
         self.register_tab_btn.setCheckable(True)
         self.register_tab_btn.clicked.connect(self._show_register)
         mode_layout.addWidget(self.register_tab_btn)
-        card_layout.addWidget(mode_bar)
+        layout.addWidget(mode_bar)
 
         self.stack = QStackedWidget()
         self.login_page = self._build_login_page()
         self.register_page = self._build_register_page()
         self.stack.addWidget(self.login_page)
         self.stack.addWidget(self.register_page)
-        card_layout.addWidget(self.stack, 1)
+        layout.addWidget(self.stack, 1)
 
         self.status_label = QLabel("")
         self.status_label.setObjectName("hintLabel")
         self.status_label.setWordWrap(True)
         self.status_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.status_label.setMinimumHeight(24)
-        card_layout.addWidget(self.status_label)
-
-        card_layout.addWidget(self._build_contact_row())
+        self.status_label.setMinimumHeight(28)
+        layout.addWidget(self.status_label)
 
         button_row = QHBoxLayout()
-        button_row.setContentsMargins(0, 4, 0, 0)
+        button_row.setContentsMargins(0, 0, 0, 0)
         button_row.setSpacing(10)
 
-        self.close_btn = QPushButton("关闭")
+        self.close_btn = QPushButton("取消")
         self.close_btn.setObjectName("secondaryButton")
         self.close_btn.setMinimumHeight(42)
         self.close_btn.clicked.connect(self.reject)
@@ -137,84 +202,83 @@ class AccountDialog(QDialog):
         self.submit_btn.setMinimumHeight(42)
         self.submit_btn.clicked.connect(self._submit)
         button_row.addWidget(self.submit_btn, 2)
-        card_layout.addLayout(button_row)
+        layout.addLayout(button_row)
 
-        root.addWidget(card)
+        return panel
 
     def _build_login_page(self) -> QWidget:
         page = QWidget()
         layout = QVBoxLayout(page)
         layout.setContentsMargins(0, 12, 0, 0)
-        layout.setSpacing(10)
+        layout.setSpacing(12)
 
-        self.login_username = self._new_line_edit("输入账号")
+        self.login_username = self._new_line_edit("请输入账号")
         self.login_username.setText(self.account_manager.get_username())
         self._add_field(layout, "账号", self.login_username)
 
-        self.login_password = self._new_line_edit("输入密码", password=True)
+        self.login_password = self._new_line_edit("请输入密码", password=True)
         self.login_password.returnPressed.connect(self._submit)
         self._add_field(layout, "密码", self.login_password)
 
-        tip = QLabel("登录状态会保存在本机；开始生成前会联网校验账号状态。")
+        tip = QLabel("登录状态会保存在本机；每次开始生成前都会联网校验账号状态。")
         tip.setObjectName("hintLabel")
         tip.setWordWrap(True)
         layout.addWidget(tip)
-        layout.addStretch()
+
+        link_row = QHBoxLayout()
+        link_row.addStretch(1)
+        switch_btn = QPushButton("没有账号？用兑换码注册")
+        switch_btn.setObjectName("linkButton")
+        switch_btn.clicked.connect(self._show_register)
+        link_row.addWidget(switch_btn)
+        layout.addLayout(link_row)
+
+        layout.addStretch(1)
         return page
 
     def _build_register_page(self) -> QWidget:
         page = QWidget()
         layout = QVBoxLayout(page)
         layout.setContentsMargins(0, 12, 0, 0)
-        layout.setSpacing(10)
+        layout.setSpacing(12)
 
-        self.register_username = self._new_line_edit("3-40 个字符")
-        self._add_field(layout, "账号", self.register_username)
+        fields = QGridLayout()
+        fields.setContentsMargins(0, 0, 0, 0)
+        fields.setHorizontalSpacing(12)
+        fields.setVerticalSpacing(10)
 
+        self.register_username = self._new_line_edit("3-40 个字符，建议使用手机号或英文账号")
         self.register_password = self._new_line_edit("至少 6 位", password=True)
-        self._add_field(layout, "密码", self.register_password)
-
         self.register_code = self._new_line_edit("粘贴兑换码")
         self.register_code.returnPressed.connect(self._submit)
-        self._add_field(layout, "兑换码", self.register_code)
 
-        tip = QLabel("注册成功后会自动登录，并继续本次生成操作。")
+        self._add_grid_field(fields, 0, "账号", self.register_username)
+        self._add_grid_field(fields, 1, "密码", self.register_password)
+        self._add_grid_field(fields, 2, "兑换码", self.register_code)
+        layout.addLayout(fields)
+
+        tip = QLabel("注册成功后会自动登录，并继续本次生成操作。兑换码只用于开通账号，不会保存在本机。")
         tip.setObjectName("hintLabel")
         tip.setWordWrap(True)
         layout.addWidget(tip)
-        layout.addStretch()
+
+        link_row = QHBoxLayout()
+        link_row.addStretch(1)
+        switch_btn = QPushButton("已有账号？去登录")
+        switch_btn.setObjectName("linkButton")
+        switch_btn.clicked.connect(self._show_login)
+        link_row.addWidget(switch_btn)
+        layout.addLayout(link_row)
+
+        layout.addStretch(1)
         return page
-
-    def _build_contact_row(self) -> QFrame:
-        frame = QFrame()
-        frame.setObjectName("accountContactBox")
-        layout = QHBoxLayout(frame)
-        layout.setContentsMargins(12, 10, 12, 10)
-        layout.setSpacing(8)
-
-        label = QLabel("兑换码咨询 QQ 群")
-        label.setObjectName("accountFieldLabel")
-        layout.addWidget(label)
-
-        self.contact_group_entry = QLineEdit(self.CONTACT_GROUP)
-        self.contact_group_entry.setObjectName("copyableContact")
-        self.contact_group_entry.setReadOnly(True)
-        self.contact_group_entry.setCursorPosition(0)
-        self.contact_group_entry.setMinimumHeight(34)
-        layout.addWidget(self.contact_group_entry, 1)
-
-        copy_btn = QPushButton("复制")
-        copy_btn.setObjectName("quickButton")
-        copy_btn.setMinimumWidth(70)
-        copy_btn.clicked.connect(self._copy_contact_group)
-        layout.addWidget(copy_btn)
-        return frame
 
     def _new_line_edit(self, placeholder: str, password: bool = False) -> QLineEdit:
         edit = QLineEdit()
         edit.setObjectName("authField")
         edit.setPlaceholderText(placeholder)
         edit.setMinimumHeight(42)
+        edit.setClearButtonEnabled(True)
         if password:
             edit.setEchoMode(QLineEdit.EchoMode.Password)
         return edit
@@ -225,11 +289,22 @@ class AccountDialog(QDialog):
         layout.addWidget(label)
         layout.addWidget(widget)
 
+    def _add_grid_field(self, layout: QGridLayout, row: int, label_text: str, widget: QLineEdit):
+        label = QLabel(label_text)
+        label.setObjectName("accountFieldLabel")
+        label.setMinimumWidth(58)
+        layout.addWidget(label, row, 0)
+        layout.addWidget(widget, row, 1)
+        layout.setColumnStretch(1, 1)
+
     def _show_login(self):
         self.stack.setCurrentWidget(self.login_page)
-        self.hint_label.setText("登录账号后即可开始生成笔记")
+        self.form_title.setText("欢迎回来")
+        self.hint_label.setText("输入账号和密码继续使用。")
         self.submit_btn.setText("登录")
         self.status_label.setText("")
+        self.status_label.setObjectName("hintLabel")
+        self._refresh_style(self.status_label)
         self.login_tab_btn.setChecked(True)
         self.register_tab_btn.setChecked(False)
         if self.login_username.text().strip():
@@ -239,9 +314,12 @@ class AccountDialog(QDialog):
 
     def _show_register(self):
         self.stack.setCurrentWidget(self.register_page)
-        self.hint_label.setText("没有账号时，用兑换码开通账号")
+        self.form_title.setText("兑换码注册")
+        self.hint_label.setText("填写账号、密码和兑换码，开通后自动登录。")
         self.submit_btn.setText("注册并登录")
         self.status_label.setText("")
+        self.status_label.setObjectName("hintLabel")
+        self._refresh_style(self.status_label)
         self.login_tab_btn.setChecked(False)
         self.register_tab_btn.setChecked(True)
         self.register_username.setFocus()
@@ -252,6 +330,9 @@ class AccountDialog(QDialog):
             clipboard.setText(self.CONTACT_GROUP)
         self.contact_group_entry.setFocus()
         self.contact_group_entry.selectAll()
+        self.status_label.setText("QQ群号已复制。")
+        self.status_label.setObjectName("successLabel")
+        self._refresh_style(self.status_label)
 
     def _refresh_style(self, widget):
         widget.style().unpolish(widget)
