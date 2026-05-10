@@ -190,7 +190,7 @@ async function handleGenerate() {
       }
       const blob = await res.blob();
       const disposition = res.headers.get("content-disposition") || "";
-      const filename = disposition.match(/filename="([^"]+)"/)?.[1] || "lingyi_redeem_codes.csv";
+      const filename = disposition.match(/filename="([^"]+)"/)?.[1] || "lingyi_redeem_codes.txt";
       const url = URL.createObjectURL(blob);
       const link = document.createElement("a");
       link.href = url;
@@ -199,7 +199,7 @@ async function handleGenerate() {
       link.click();
       link.remove();
       URL.revokeObjectURL(url);
-      setMessage("generateMessage", `已生成 ${payload.count} 个兑换码并开始下载 CSV。`, true);
+      setMessage("generateMessage", `已生成 ${payload.count} 个兑换码并开始下载 TXT。`, true);
       await Promise.all([loadBatches(), loadCodes()]);
     } catch (error) {
       setMessage("generateMessage", error.message);

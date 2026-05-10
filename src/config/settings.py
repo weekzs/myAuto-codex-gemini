@@ -100,9 +100,6 @@ class Settings:
             "continuation_rounds": 2,  # Max continuation rounds for one summary
             "api_overload_retries": 2,  # Retry count when upstream returns transient 529 overload
             "api_overload_retry_delay": 2.0,  # Base delay seconds for overload backoff
-            "activation_api_url": "http://127.0.0.1:8000/api/v1/activate",
-            "activation_public_key_pem": "",
-            "activation_token_v1": "",
             "account_api_base_url": "https://weekzs.xyz/api/v1/account",
             "account_session_token_v1": "",
             "account_username": "",
@@ -222,8 +219,6 @@ class Settings:
             "DEEPSEEK_API_KEY": "api_key",
             "DEEPSEEK_BASE_URL": "api_base_url",
             "DEEPSEEK_MODEL": "model",
-            "LINGYI_ACTIVATION_API_URL": "activation_api_url",
-            "LINGYI_ACTIVATION_PUBLIC_KEY_PEM": "activation_public_key_pem",
             "LINGYI_ACCOUNT_API_BASE_URL": "account_api_base_url",
         }
         for env_key, config_key in env_map.items():

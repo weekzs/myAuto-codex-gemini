@@ -37,7 +37,7 @@ type AppUserRow = {
 };
 
 const ADMIN_COOKIE = "lingyi_admin_session";
-const PASSWORD_ITERATIONS = 240_000;
+const PASSWORD_ITERATIONS = 60_000;
 const MAX_CODE_COUNT = 5000;
 const CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
@@ -306,16 +306,10 @@ function validateAccountInput(username: string, password: string) {
   return null;
 }
 
-function csvEscape(value: unknown): string {
-  const text = String(value ?? "");
-  if (/[",\r\n]/.test(text)) return `"${text.replace(/"/g, '""')}"`;
-  return text;
-}
-
-function csvResponse(csv: string, filename: string): Response {
-  return new Response(`\ufeff${csv}`, {
+function textDownloadResponse(text: string, filename: string): Response {
+  return new Response(`\ufeff${text}`, {
     headers: {
-      "content-type": "text/csv; charset=utf-8",
+      "content-type": "text/plain; charset=utf-8",
       "content-disposition": `attachment; filename="${filename}"`,
       "cache-control": "no-store",
     },
@@ -579,14 +573,14 @@ export function createApp() {
       .bind(batchId, prefix, count, note, admin.username, createdAt)
       .run();
 
-    const rows: string[][] = [["code", "batch_id", "prefix", "note", "created_at"]];
+    const codes: string[] = [];
     const statements: D1PreparedStatement[] = [];
     const used = new Set<string>();
     while (used.size < count) {
       const code = generateRedeemCode(prefix);
       if (used.has(code)) continue;
       used.add(code);
-      rows.push([code, batchId, prefix, note, String(createdAt)]);
+      codes.push(code);
       statements.push(
         c.env.DB.prepare("INSERT INTO redeem_codes (id, code_hash, batch_id, created_at) VALUES (?, ?, ?, ?)").bind(
           randomId(8),
@@ -599,8 +593,8 @@ export function createApp() {
     for (let i = 0; i < statements.length; i += 200) {
       await c.env.DB.batch(statements.slice(i, i + 200));
     }
-    const csv = rows.map((row) => row.map(csvEscape).join(",")).join("\r\n") + "\r\n";
-    return csvResponse(csv, `lingyi_redeem_codes_${batchId}.csv`);
+    const text = codes.join("\r\n") + "\r\n";
+    return textDownloadResponse(text, `lingyi_redeem_codes_${batchId}.txt`);
   });
 
   app.get("/admin/api/codes", async (c) => {
@@ -652,7 +646,7 @@ export function createApp() {
   app.get("/admin/api/batches/:id/download", async (c) => {
     const admin = await requireAdmin(c);
     if (!admin) return c.json(fail("请先登录后台。", "unauthorized"), 401);
-    return c.json(fail("Cloudflare 版本不保存原始兑换码 CSV，只能在生成时即时下载。", "csv_not_stored"), 410);
+    return c.json(fail("Cloudflare 版本不保存原始兑换码 TXT，只能在生成时即时下载。", "txt_not_stored"), 410);
   });
 
   app.post("/admin/api/codes/:id/disable", async (c) => {

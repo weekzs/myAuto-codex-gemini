@@ -26,8 +26,8 @@
       <section class="panel panel-wide">
         <div class="panel-head">
           <div>
-            <h2>生成兑换码 CSV</h2>
-            <p>输入多少数量，下载的 CSV 就包含多少个原始兑换码。D1 只保存哈希，CSV 丢失后无法恢复。</p>
+            <h2>生成兑换码 TXT</h2>
+            <p>输入多少数量，下载的 TXT 就包含多少个原始兑换码，每行一个。D1 只保存哈希，TXT 丢失后无法恢复。</p>
           </div>
         </div>
         <form id="generateForm" class="generate-grid">
@@ -43,7 +43,7 @@
             <span>备注</span>
             <input id="codeNote" placeholder="例如：2026-05 推广批次" />
           </label>
-          <button class="primary-btn" type="submit">生成并下载 CSV</button>
+          <button class="primary-btn" type="submit">生成并下载 TXT</button>
         </form>
         <p id="generateMessage" class="message"></p>
       </section>
@@ -52,7 +52,7 @@
         <div class="panel-head">
           <div>
             <h2>批次</h2>
-            <p>仅展示批次统计，不保存原始 CSV。</p>
+            <p>仅展示批次统计，不保存原始 TXT。</p>
           </div>
         </div>
         <div class="table-wrap">

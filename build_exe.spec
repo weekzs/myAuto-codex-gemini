@@ -47,7 +47,6 @@ a = Analysis(
     excludes=[
         'tools',
         'tests',
-        'src.licensing.activation_server',
         'customtkinter',
         'tkinter',
         'tkinterdnd2',

@@ -1,27 +1,19 @@
-# 凌一开发 v6.0 - Dependencies (PyQt6 版本)
+# LingYi Notes desktop dependencies
 
-# GUI Framework
+# GUI
 PyQt6==6.6.1
 
 # Core
 openai==1.12.0
 python-dotenv==1.0.1
 pillow==10.2.0
+requests==2.31.0
 
-# Security
+# Local security helpers
 cryptography==42.0.5
 keyring==25.0.0
 
-# B站音频下载
+# Video download and clipboard helpers
 yt-dlp==2026.3.17
-
-# BcutASR 语音识别
-requests==2.31.0
-
-# 激活服务端（部署兑换码服务器时使用）
-fastapi==0.110.0
-uvicorn==0.27.1
-
-# 工具
 pyperclip==1.8.2
 pyyaml==6.0.3

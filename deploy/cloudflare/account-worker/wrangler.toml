@@ -13,5 +13,5 @@ ADMIN_SESSION_DAYS = "7"
 [[d1_databases]]
 binding = "DB"
 database_name = "lingyi-account"
-database_id = "REPLACE_WITH_CLOUDFLARE_D1_DATABASE_ID"
+database_id = "43362728-ab0e-4f27-bb57-517418e4239a"
 migrations_dir = "migrations"
