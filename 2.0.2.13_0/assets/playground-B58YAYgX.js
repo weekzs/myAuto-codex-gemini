@@ -1,1 +1,0 @@
-import{_ as o,f as r,o as n,b as t}from"./theme-CEdMKujT.js";import"./_commonjsHelpers-C6GC9D_F.js";const a={};function s(l,e){return n(),r("div",null,[...e[0]||(e[0]=[t("h1",null,"Popup Playground",-1)])])}const u=o(a,[["render",s]]);export{u as default};

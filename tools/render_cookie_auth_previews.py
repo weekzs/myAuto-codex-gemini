@@ -15,7 +15,13 @@ from src.gui_pyqt.dialogs.settings_dialog import SettingsDialog
 
 
 class PreviewSettings:
-    def __init__(self, theme="normal", site_cookies=None):
+    def __init__(
+        self,
+        theme="normal",
+        site_cookies=None,
+        cookie_source="browser",
+        cookie_browser="chrome",
+    ):
         self.api_key = ""
         self.api_base_url = "https://api.deepseek.com"
         self.model = "deepseek-chat"
@@ -29,6 +35,8 @@ class PreviewSettings:
             "extra_requirement": "",
             "use_custom_only": False,
             "note_include_solutions": True,
+            "yt_dlp_cookie_source": cookie_source,
+            "yt_dlp_cookie_browser": cookie_browser,
             "yt_dlp_site_cookies": site_cookies or {"youtube": "", "bilibili": ""},
             "ui_theme": theme,
             "max_concurrent_ai": 2,
@@ -65,11 +73,30 @@ def load_stylesheet(theme):
     return ""
 
 
-def render_dialog(app, theme, site_label, site_cookies, output_name):
+def render_dialog(
+    app,
+    theme,
+    output_name,
+    *,
+    cookie_source="browser",
+    cookie_browser="Chrome",
+    site_label="YouTube",
+    site_cookies=None,
+):
     app.setStyleSheet(load_stylesheet(theme))
-    settings = PreviewSettings(theme=theme, site_cookies=site_cookies)
+    settings = PreviewSettings(
+        theme=theme,
+        site_cookies=site_cookies,
+        cookie_source=cookie_source,
+        cookie_browser=cookie_browser.lower(),
+    )
     dialog = SettingsDialog(None, settings)
     dialog.tabs.setCurrentIndex(3)
+    if cookie_source == "manual":
+        dialog.cookie_source_combo.setCurrentText("手动粘贴 Cookie")
+    else:
+        dialog.cookie_source_combo.setCurrentText("自动读取浏览器 Cookie（推荐）")
+        dialog.cookie_browser_combo.setCurrentText(cookie_browser)
     dialog.cookie_site_combo.setCurrentText(site_label)
     dialog.resize(680, 560)
     dialog.show()
@@ -99,23 +126,37 @@ def main():
         render_dialog(
             app,
             theme,
-            "YouTube",
-            {"youtube": "", "bilibili": ""},
             f"settings_cookie_youtube_{theme}.png",
+            cookie_source="manual",
+            site_label="YouTube",
+            site_cookies={"youtube": "", "bilibili": ""},
         )
         render_dialog(
             app,
             theme,
-            "B站",
-            {"youtube": "", "bilibili": ""},
             f"settings_cookie_bilibili_{theme}.png",
+            cookie_source="manual",
+            site_label="B站",
+            site_cookies={"youtube": "", "bilibili": ""},
         )
         render_dialog(
             app,
             theme,
-            "YouTube",
-            {"youtube": sample_youtube_cookie, "bilibili": sample_bilibili_cookie},
             f"settings_cookie_filled_{theme}.png",
+            cookie_source="manual",
+            site_label="YouTube",
+            site_cookies={
+                "youtube": sample_youtube_cookie,
+                "bilibili": sample_bilibili_cookie,
+            },
+        )
+        render_dialog(
+            app,
+            theme,
+            f"settings_cookie_browser_{theme}.png",
+            cookie_source="browser",
+            cookie_browser="Chrome",
+            site_cookies={"youtube": "", "bilibili": ""},
         )
 
 

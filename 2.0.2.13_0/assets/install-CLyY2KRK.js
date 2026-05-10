@@ -1,1 +1,0 @@
-import{_ as t,f as e,o as c}from"./theme-CEdMKujT.js";import"./_commonjsHelpers-C6GC9D_F.js";const o={},n={class:"math-container"};function s(r,a){return c(),e("div",n)}const f=t(o,[["render",s]]);export{f as default};

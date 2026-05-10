@@ -240,6 +240,124 @@ QLabel#errorLabel {
     color: #b42318;
 }
 
+QFrame#accountBrandPanel {
+    background-color: #7c2d12;
+    border: 1px solid #7c2d12;
+    border-top-left-radius: 10px;
+    border-bottom-left-radius: 10px;
+}
+
+QFrame#accountFormPanel {
+    background-color: #fffdf8;
+    border: 1px solid #ded6c8;
+    border-left: none;
+    border-top-right-radius: 10px;
+    border-bottom-right-radius: 10px;
+}
+
+QLabel#accountBrandTitle {
+    color: #ffffff;
+    font-size: 26px;
+    font-weight: 800;
+}
+
+QLabel#accountBrandSubtitle {
+    color: #fed7aa;
+    font-size: 15px;
+    font-weight: 600;
+}
+
+QLabel#accountBrandItem {
+    color: #fff7ed;
+    font-size: 13px;
+    line-height: 20px;
+}
+
+QLabel#accountBrandContact {
+    color: #ffedd5;
+    font-size: 12px;
+}
+
+QLabel#accountFieldLabel {
+    color: #344054;
+    font-size: 13px;
+    font-weight: 700;
+}
+
+QLineEdit#authField {
+    min-height: 42px;
+    border-radius: 8px;
+}
+
+QPushButton#linkButton {
+    background-color: transparent;
+    border: none;
+    color: #b45309;
+    padding: 4px 0;
+    font-weight: 700;
+}
+
+QPushButton#linkButton:hover {
+    color: #92400e;
+    text-decoration: underline;
+}
+
+QFrame#accountDialogCard {
+    background-color: #fffdf8;
+    border: 1px solid #ded6c8;
+    border-radius: 10px;
+}
+
+QLabel#accountDialogTitle {
+    font-size: 26px;
+    font-weight: 800;
+    color: #111827;
+}
+
+QLabel#accountDialogSubtitle {
+    color: #66594a;
+    font-size: 13px;
+}
+
+QFrame#accountModeBar {
+    background-color: #fff7ed;
+    border: 1px solid #ead7c0;
+    border-radius: 8px;
+}
+
+QPushButton#accountModeTab {
+    background-color: transparent;
+    border: 1px solid transparent;
+    border-radius: 7px;
+    min-height: 34px;
+    color: #66594a;
+    font-weight: 700;
+}
+
+QPushButton#accountModeTab:hover {
+    color: #b45309;
+}
+
+QPushButton#accountModeTab:checked {
+    background-color: #ffffff;
+    border-color: #f0c994;
+    color: #b45309;
+}
+
+QFrame#accountContactBox {
+    background-color: #fffaf2;
+    border: 1px solid #ead7c0;
+    border-radius: 8px;
+}
+
+QLineEdit#copyableContact {
+    min-height: 34px;
+    border-radius: 7px;
+    background-color: #ffffff;
+    color: #111827;
+    font-weight: 700;
+}
+
 QFrame#infoFrame {
     background-color: #fff7ed;
     border: 1px solid #fed7aa;

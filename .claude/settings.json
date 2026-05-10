@@ -1,9 +1,0 @@
-{
-  "permissions": {
-    "allow": [
-      "Bash(D:/AppInstall/anconda/envs/myauto/python.exe -m pip install python-dotenv)",
-      "Bash(D:/AppInstall/anconda/envs/myauto/python.exe main.py)",
-      "Bash(D:/AppInstall/anconda/envs/myAuto/Scripts/pip.exe install --upgrade typing-extensions)"
-    ]
-  }
-}

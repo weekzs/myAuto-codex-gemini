@@ -1,28 +1,12 @@
-"""
-Offline license manager using HMAC-SHA256.
-
-License flow:
-1. App shows machine ID to user  (get_machine_id())
-2. Developer generates license code with tools/generate_license.py
-3. User enters code in ActivationDialog
-4. This module validates the HMAC and machine ID match
-5. Activation state is persisted in data/config.json via Settings
-
-Each product has a unique PRODUCT_ID so that a license code generated
-for one product cannot be used to activate a different product.
-"""
-
-import hmac
-import hashlib
+"""Online redeem-code activation manager with local machine-bound tokens."""
 
 from src.utils.machine_id import get_machine_id
 from src.config.settings import Settings
 from src.utils.logger import get_logger
+from src.licensing.activation_client import ActivationResult, activate_online
+from src.licensing.activation_token import DEFAULT_PUBLIC_KEY_PEM, verify_activation_token
 
 logger = get_logger()
-
-# Shared secret -- must match tools/generate_license.py
-_SECRET_KEY = "myAuto-license-secret-key-2024-lingyi"
 
 # ── Product ID for THIS application ──
 _PRODUCT_BASE = "myAuto-notes"
@@ -30,53 +14,18 @@ _PRODUCT_VERSION = "v6.0"
 _PRODUCT_ID = f"{_PRODUCT_BASE}-{_PRODUCT_VERSION}"
 
 
-def _validate_license_code(license_code: str, machine_id: str) -> bool:
-    """
-    Validate a license code against the given machine ID.
-
-    Supported formats:
-    1) Permanent: {machine_id}:{product_id}:{hmac_hex}
-    2) Legacy timed: {machine_id}:{product_id}:{expires_at_ts}:{hmac_hex}
-    Returns True if valid, False otherwise.
-    """
-    parts = license_code.strip().split(":")
-    if len(parts) not in (3, 4):
-        return False
-
-    if len(parts) == 3:
-        code_machine_id, code_product_id, code_signature = parts
-        code_expires_at = None
-    else:
-        code_machine_id, code_product_id, code_expires_at, code_signature = parts
-
-    if code_product_id != _PRODUCT_ID:
-        return False
-
-    if code_machine_id != machine_id:
-        return False
-
-    # Recompute expected HMAC
-    if code_expires_at is None:
-        message = f"{code_machine_id}:{code_product_id}"
-    else:
-        message = f"{code_machine_id}:{code_product_id}:{code_expires_at}"
-    expected = hmac.new(
-        _SECRET_KEY.encode("utf-8"),
-        message.encode("utf-8"),
-        hashlib.sha256,
-    ).hexdigest()
-
-    return hmac.compare_digest(code_signature, expected)
-
-
 class LicenseManager:
-    """Manages offline license activation state (no trial)."""
+    """Manages online activation and local token verification."""
 
-    def __init__(self):
-        self._settings = Settings()
-        self._machine_id = ""
+    def __init__(self, settings=None, machine_id: str | None = None, activation_client=None):
+        self._settings = settings or Settings()
+        self._machine_id = machine_id or ""
+        self._activation_client = activation_client or activate_online
+        self._last_error_message = ""
+        self._last_error_code = ""
         try:
-            self._machine_id = get_machine_id()
+            if not self._machine_id:
+                self._machine_id = get_machine_id()
         except Exception as e:
             logger.error(f"Failed to get machine ID: {e}")
 
@@ -91,13 +40,29 @@ class LicenseManager:
         """Return current machine's ID string."""
         return self._machine_id
 
+    def get_last_error(self) -> tuple[str, str]:
+        """Return the latest activation error as (code, message)."""
+        return self._last_error_code, self._last_error_message
+
+    def _public_key_pem(self) -> str:
+        return str(self._settings.get("activation_public_key_pem", "") or "").strip() or DEFAULT_PUBLIC_KEY_PEM
+
+    def _activation_url(self) -> str:
+        return str(self._settings.get("activation_api_url", "") or "").strip()
+
     def is_activated(self) -> bool:
         """Check if the app is activated for this machine."""
         try:
-            stored_code = self._settings.get("license_code", "")
-            if not stored_code:
+            token = str(self._settings.get("activation_token_v1", "") or "").strip()
+            if not token:
                 return False
-            return _validate_license_code(stored_code, self._machine_id)
+            result = verify_activation_token(
+                token,
+                machine_id=self._machine_id,
+                product_id=_PRODUCT_ID,
+                public_key_pem=self._public_key_pem(),
+            )
+            return result.ok
         except Exception as e:
             logger.error(f"License check failed: {e}")
             return False
@@ -106,20 +71,49 @@ class LicenseManager:
         """软件是否可用：仅已激活。"""
         return self.is_activated()
 
-    def activate(self, license_code: str) -> bool:
+    def activate_with_result(self, redeem_code: str) -> ActivationResult:
         """
-        Validate and store a license code.
-        Returns True on success, False on failure.
+        Redeem a code online and store the returned machine-bound token.
         """
+        self._last_error_code = ""
+        self._last_error_message = ""
         try:
-            if _validate_license_code(license_code, self._machine_id):
-                self._settings.set("license_code", license_code.strip())
-                self._settings.save()
-                logger.info("License activated successfully.")
-                return True
-            else:
-                logger.warning("Invalid license code provided.")
-                return False
+            result = self._activation_client(
+                activation_url=self._activation_url(),
+                redeem_code=redeem_code.strip(),
+                machine_id=self._machine_id,
+                product_id=_PRODUCT_ID,
+                app_version=Settings.APP_VERSION,
+            )
+            if not result.ok:
+                self._last_error_code = result.error_code
+                self._last_error_message = result.message
+                logger.warning(f"Activation failed: {result.error_code}")
+                return result
+
+            verify_result = verify_activation_token(
+                result.activation_token,
+                machine_id=self._machine_id,
+                product_id=_PRODUCT_ID,
+                public_key_pem=self._public_key_pem(),
+            )
+            if not verify_result.ok:
+                message = "激活服务器返回的授权令牌无效。"
+                self._last_error_code = verify_result.error
+                self._last_error_message = message
+                logger.warning(f"Activation token rejected: {verify_result.error}")
+                return ActivationResult(False, message, error_code=verify_result.error)
+
+            self._settings.set("activation_token_v1", result.activation_token)
+            self._settings.save()
+            logger.info("License activated successfully.")
+            return result
         except Exception as e:
             logger.error(f"Activation error: {e}")
-            return False
+            self._last_error_code = "activation_error"
+            self._last_error_message = "激活失败，请稍后重试。"
+            return ActivationResult(False, self._last_error_message, error_code=self._last_error_code)
+
+    def activate(self, redeem_code: str) -> bool:
+        """Compatibility wrapper used by older UI code."""
+        return self.activate_with_result(redeem_code).ok

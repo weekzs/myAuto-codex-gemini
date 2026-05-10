@@ -37,6 +37,7 @@ ENV/
 # Project specific
 data/cache/
 data/summaries/
+data/activation/
 logs/
 *.log
 

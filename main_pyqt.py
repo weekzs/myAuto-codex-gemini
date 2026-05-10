@@ -97,11 +97,6 @@ def main():
         from src.gui_pyqt.main_window import MainWindow
 
         window = MainWindow()
-
-        # Check license before showing
-        if not window.check_license_on_start():
-            sys.exit(0)
-
         window.show()
         sys.exit(app.exec())
 

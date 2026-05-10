@@ -41,6 +41,21 @@ class SettingsDialog(QDialog):
         preset["label"]: site_key
         for site_key, preset in COOKIE_SITE_PRESETS.items()
     }
+    COOKIE_SOURCE_LABELS = {
+        "自动读取浏览器 Cookie（推荐）": "browser",
+        "手动粘贴 Cookie": "manual",
+    }
+    COOKIE_BROWSER_LABELS = {
+        "Chrome": "chrome",
+        "Edge": "edge",
+        "Firefox": "firefox",
+        "Brave": "brave",
+        "Chromium": "chromium",
+        "Vivaldi": "vivaldi",
+        "Opera": "opera",
+        "Safari": "safari",
+        "Whale": "whale",
+    }
     COMBO_ARROW_ICON = (
         Path(__file__).resolve().parents[1] / "styles" / "chevron-down.svg"
     )
@@ -354,25 +369,46 @@ class SettingsDialog(QDialog):
         form.setHorizontalSpacing(12)
         form.setVerticalSpacing(10)
 
+        self.cookie_source_combo = QComboBox()
+        self.cookie_source_combo.addItems(list(self.COOKIE_SOURCE_LABELS.keys()))
+        self.cookie_source_combo.setMinimumWidth(260)
+        self.cookie_source_combo.setMinimumHeight(32)
+        self._style_combo_box(self.cookie_source_combo)
+        self.cookie_source_combo.currentTextChanged.connect(
+            self._on_cookie_source_changed
+        )
+        form.addRow("认证方式", self.cookie_source_combo)
+
+        self.cookie_browser_label = QLabel("浏览器")
+        self.cookie_browser_combo = QComboBox()
+        self.cookie_browser_combo.addItems(list(self.COOKIE_BROWSER_LABELS.keys()))
+        self.cookie_browser_combo.setMinimumWidth(220)
+        self.cookie_browser_combo.setMinimumHeight(32)
+        self._style_combo_box(self.cookie_browser_combo)
+        form.addRow(self.cookie_browser_label, self.cookie_browser_combo)
+
+        self.cookie_site_label = QLabel("站点")
         self.cookie_site_combo = QComboBox()
         self.cookie_site_combo.addItems(list(self.COOKIE_SITE_LABELS.keys()))
         self.cookie_site_combo.setMinimumWidth(220)
         self.cookie_site_combo.setMinimumHeight(32)
         self._style_combo_box(self.cookie_site_combo)
         self.cookie_site_combo.currentTextChanged.connect(self._on_cookie_site_changed)
-        form.addRow("站点", self.cookie_site_combo)
+        form.addRow(self.cookie_site_label, self.cookie_site_combo)
 
+        self.site_cookie_label = QLabel("Cookie")
         self.site_cookie_entry = QLineEdit()
         self.site_cookie_entry.setEchoMode(QLineEdit.EchoMode.Password)
         self.site_cookie_entry.setMinimumHeight(32)
         self.site_cookie_entry.setClearButtonEnabled(True)
-        form.addRow("Cookie", self.site_cookie_entry)
+        form.addRow(self.site_cookie_label, self.site_cookie_entry)
 
+        self.show_site_cookie_label = QLabel("")
         self.show_site_cookie_check = QCheckBox("显示 Cookie")
         self.show_site_cookie_check.toggled.connect(
             self._on_show_site_cookie_toggled
         )
-        form.addRow("", self.show_site_cookie_check)
+        form.addRow(self.show_site_cookie_label, self.show_site_cookie_check)
 
         layout.addLayout(form)
 
@@ -531,12 +567,41 @@ class SettingsDialog(QDialog):
         self._cookie_site_values = self._normalized_site_cookie_values(
             self.settings.get("yt_dlp_site_cookies", {})
         )
+        source_value = str(
+            self.settings.get("yt_dlp_cookie_source", "browser") or "browser"
+        ).strip()
+        source_label = next(
+            (
+                label
+                for label, value in self.COOKIE_SOURCE_LABELS.items()
+                if value == source_value
+            ),
+            "自动读取浏览器 Cookie（推荐）",
+        )
+        self.cookie_source_combo.blockSignals(True)
+        self.cookie_source_combo.setCurrentText(source_label)
+        self.cookie_source_combo.blockSignals(False)
+
+        browser_value = str(
+            self.settings.get("yt_dlp_cookie_browser", "chrome") or "chrome"
+        ).strip().lower()
+        browser_label = next(
+            (
+                label
+                for label, value in self.COOKIE_BROWSER_LABELS.items()
+                if value == browser_value
+            ),
+            "Chrome",
+        )
+        self.cookie_browser_combo.setCurrentText(browser_label)
+
         default_site_label = self.COOKIE_SITE_PRESETS["youtube"]["label"]
         self.cookie_site_combo.blockSignals(True)
         self.cookie_site_combo.setCurrentText(default_site_label)
         self.cookie_site_combo.blockSignals(False)
         self._current_cookie_site = "youtube"
         self._load_cookie_site("youtube")
+        self._on_cookie_source_changed()
 
         # Advanced tab
         current_theme = self.settings.get("ui_theme", "normal")
@@ -609,6 +674,16 @@ class SettingsDialog(QDialog):
             self.cookie_site_combo.currentText(), "youtube"
         )
 
+    def _selected_cookie_source(self):
+        return self.COOKIE_SOURCE_LABELS.get(
+            self.cookie_source_combo.currentText(), "browser"
+        )
+
+    def _selected_cookie_browser(self):
+        return self.COOKIE_BROWSER_LABELS.get(
+            self.cookie_browser_combo.currentText(), "chrome"
+        )
+
     def _store_current_cookie_site(self):
         if self._current_cookie_site:
             self._cookie_site_values[self._current_cookie_site] = (
@@ -621,12 +696,45 @@ class SettingsDialog(QDialog):
             preset.get("placeholder", "粘贴 Request Headers 中的 Cookie")
         )
         self.site_cookie_entry.setText(self._cookie_site_values.get(site_key, ""))
-        self.cookie_hint_label.setText(preset.get("hint", ""))
+        self._update_cookie_hint()
 
     def _on_cookie_site_changed(self, *_args):
         self._store_current_cookie_site()
         self._current_cookie_site = self._selected_cookie_site()
         self._load_cookie_site(self._current_cookie_site)
+
+    def _on_cookie_source_changed(self, *_args):
+        is_browser = self._selected_cookie_source() == "browser"
+        browser_widgets = [self.cookie_browser_label, self.cookie_browser_combo]
+        manual_widgets = [
+            self.cookie_site_label,
+            self.cookie_site_combo,
+            self.site_cookie_label,
+            self.site_cookie_entry,
+            self.show_site_cookie_label,
+            self.show_site_cookie_check,
+        ]
+        for widget in browser_widgets:
+            widget.setVisible(is_browser)
+        for widget in manual_widgets:
+            widget.setVisible(not is_browser)
+        self._update_cookie_hint()
+
+    def _update_cookie_hint(self):
+        if self._selected_cookie_source() == "browser":
+            self.cookie_hint_label.setText(
+                "推荐：程序会让 yt-dlp 直接读取所选浏览器的 Cookie，不在本软件里保存 Cookie 内容。"
+                "请先在该浏览器登录 B站 / YouTube；如果提示浏览器 Cookie 数据库被占用，"
+                "请先关闭浏览器后重试。"
+            )
+            return
+
+        site_key = self._current_cookie_site or self._selected_cookie_site()
+        preset = self.COOKIE_SITE_PRESETS.get(site_key, {})
+        self.cookie_hint_label.setText(
+            "兜底方式：手动粘贴的 Cookie 会保存到本地配置文件，请只在自动读取失败时使用。"
+            + preset.get("hint", "")
+        )
 
     def _on_show_site_cookie_toggled(self, checked: bool):
         self.site_cookie_entry.setEchoMode(
@@ -759,6 +867,8 @@ class SettingsDialog(QDialog):
 
         # Download auth
         self._store_current_cookie_site()
+        self.settings.set("yt_dlp_cookie_source", self._selected_cookie_source())
+        self.settings.set("yt_dlp_cookie_browser", self._selected_cookie_browser())
         self.settings.set(
             "yt_dlp_site_cookies",
             self._normalized_site_cookie_values(self._cookie_site_values),

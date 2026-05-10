@@ -24,7 +24,7 @@ a = Analysis(
         (os.path.join(conda_bin, 'sqlite3.dll'), '.'),
     ],
     datas=[
-        ('src', 'src'),
+        ('src/gui_pyqt/styles', 'src/gui_pyqt/styles'),
     ],
     hiddenimports=[
         'PyQt6',
@@ -46,6 +46,8 @@ a = Analysis(
     runtime_hooks=[],
     excludes=[
         'tools',
+        'tests',
+        'src.licensing.activation_server',
         'customtkinter',
         'tkinter',
         'tkinterdnd2',

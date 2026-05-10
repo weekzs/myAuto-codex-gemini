@@ -15,6 +15,11 @@ except Exception:
     yt_dlp = None  # Stub; functionality disabled in this environment
 
 try:
+    from yt_dlp.cookies import extract_cookies_from_browser
+except Exception:
+    extract_cookies_from_browser = None
+
+try:
     import requests
 except Exception:
     requests = None
@@ -57,6 +62,17 @@ class BiliDownloader:
             "domains": ("bilibili.com", "b23.tv"),
         },
     }
+    SUPPORTED_COOKIE_BROWSERS = {
+        "chrome",
+        "edge",
+        "firefox",
+        "brave",
+        "chromium",
+        "vivaldi",
+        "opera",
+        "safari",
+        "whale",
+    }
 
     def __init__(
         self,
@@ -72,6 +88,7 @@ class BiliDownloader:
         self.video_dir.mkdir(parents=True, exist_ok=True)
         self.logger = logging.getLogger(__name__)
         self._cancel_requested = False
+        self._browser_cookie_jar_cache = {}
 
     def reset_cancel(self):
         self._cancel_requested = False
@@ -144,6 +161,11 @@ class BiliDownloader:
         return getattr(self.settings, key, default)
 
     def _apply_cookie_options(self, opts: dict, source_url: str = ""):
+        browser_cookie = self._browser_cookie_for_url(source_url)
+        if browser_cookie:
+            opts["cookiesfrombrowser"] = browser_cookie
+            return
+
         cookie = self._cookie_for_url(source_url)
         if cookie:
             headers = dict(opts.get("http_headers") or {})
@@ -152,7 +174,9 @@ class BiliDownloader:
 
     def _apply_cookie_header(self, headers: dict, source_url: str) -> dict:
         headers = dict(headers or {})
-        cookie = self._cookie_for_url(source_url)
+        cookie = self._cookie_for_url(source_url) or self._browser_cookie_header_for_url(
+            source_url
+        )
         if cookie:
             headers["Cookie"] = cookie
         return headers
@@ -161,7 +185,58 @@ class BiliDownloader:
         presets = getattr(self.settings, "COOKIE_SITE_PRESETS", None)
         return presets if isinstance(presets, dict) else self.COOKIE_SITE_PRESETS
 
+    def _cookie_source(self) -> str:
+        source = str(self._settings_get("yt_dlp_cookie_source", "browser") or "browser")
+        return source.strip().lower()
+
+    def _browser_cookie_for_url(self, source_url: str):
+        if self._cookie_source() != "browser" or not self._matching_cookie_site(source_url):
+            return None
+        browser = str(self._settings_get("yt_dlp_cookie_browser", "chrome") or "chrome")
+        browser = browser.strip().lower()
+        if browser not in self.SUPPORTED_COOKIE_BROWSERS:
+            browser = "chrome"
+        return (browser,)
+
+    def _browser_cookie_header_for_url(self, source_url: str) -> str:
+        browser_cookie = self._browser_cookie_for_url(source_url)
+        if not browser_cookie or extract_cookies_from_browser is None:
+            return ""
+
+        browser = browser_cookie[0]
+        try:
+            jar = self._browser_cookie_jar_cache.get(browser)
+            if jar is None:
+                jar = extract_cookies_from_browser(browser, logger=self.logger)
+                self._browser_cookie_jar_cache[browser] = jar
+            return jar.get_cookie_header(source_url) or ""
+        except Exception as exc:
+            self.logger.debug(
+                "Unable to read %s browser Cookie for %s: %s",
+                browser,
+                source_url,
+                exc,
+            )
+            return ""
+
+    def _matching_cookie_site(self, source_url: str) -> str:
+        if not source_url:
+            return ""
+
+        host = urlparse(source_url).netloc.lower()
+        if not host:
+            return ""
+        host = host.split("@")[-1].split(":")[0]
+
+        for site_key, preset in self._cookie_site_presets().items():
+            domains = preset.get("domains", ()) if isinstance(preset, dict) else ()
+            if self._host_matches_domains(host, domains):
+                return site_key
+        return ""
+
     def _cookie_for_url(self, source_url: str) -> str:
+        if self._cookie_source() != "manual":
+            return ""
         if not source_url:
             return ""
 
@@ -400,8 +475,8 @@ class BiliDownloader:
         ):
             return RuntimeError(
                 "yt-dlp 需要登录态 Cookie 才能访问该视频。请到【设置 → 下载认证】中选择"
-                "对应站点，从浏览器 F12 网络请求里复制 Cookie 请求头后保存；"
-                "如果仍失败，请重新刷新 YouTube 页面并复制新的 Cookie。原始错误: "
+                "“自动读取浏览器 Cookie（推荐）”，确认已在对应浏览器登录；"
+                "如果提示浏览器 Cookie 数据库被占用，请先关闭浏览器后重试。原始错误: "
                 + message
             )
         if "failed to extract play info" in lower:
@@ -412,8 +487,8 @@ class BiliDownloader:
         if "http error 412" in lower or "precondition failed" in lower:
             return RuntimeError(
                 "B站拒绝了本次请求(HTTP 412)。程序已自动移除 spm_id_from/vd_source "
-                "等追踪参数并设置浏览器请求头；如果仍失败，请到【设置 → 下载认证】中选择"
-                "“B站”，粘贴浏览器 Request Headers 里的 Cookie 后重试。"
+                "等追踪参数并设置浏览器请求头；如果仍失败，请到【设置 → 下载认证】中使用"
+                "自动读取浏览器 Cookie，或切换到手动粘贴 Cookie 后重试。"
             )
         return RuntimeError(message)
 

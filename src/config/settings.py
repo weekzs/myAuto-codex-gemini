@@ -15,6 +15,17 @@ class Settings:
 
     APP_NAME = "凌一笔记"
     APP_VERSION = "6.1.0"
+    COOKIE_BROWSER_PRESETS = (
+        "chrome",
+        "edge",
+        "firefox",
+        "brave",
+        "chromium",
+        "vivaldi",
+        "opera",
+        "safari",
+        "whale",
+    )
     COOKIE_SITE_PRESETS = {
         "youtube": {
             "label": "YouTube",
@@ -39,7 +50,6 @@ class Settings:
         "yt_dlp_cookie_mode",
         "yt_dlp_cookie_raw",
         "yt_dlp_cookie_domains",
-        "yt_dlp_cookie_browser",
         "yt_dlp_cookie_profile",
         "yt_dlp_cookie_file",
         "yt_dlp_cookie_keyring",
@@ -58,6 +68,7 @@ class Settings:
         self.video_dir = self.data_dir / "video"
         self.images_dir = self.data_dir / "images"
         self.config_file = self.data_dir / "config.json"
+        self._loaded_config_keys = set()
 
         # Ensure directories exist
         for d in [
@@ -72,8 +83,8 @@ class Settings:
         ]:
             d.mkdir(parents=True, exist_ok=True)
 
-        # Load environment variables from .env file
-        load_dotenv()
+        # Load project-local .env first so start.bat and packaged launches behave the same.
+        load_dotenv(self.base_dir / ".env")
 
         # Default configuration
         self._config = {
@@ -89,6 +100,14 @@ class Settings:
             "continuation_rounds": 2,  # Max continuation rounds for one summary
             "api_overload_retries": 2,  # Retry count when upstream returns transient 529 overload
             "api_overload_retry_delay": 2.0,  # Base delay seconds for overload backoff
+            "activation_api_url": "http://127.0.0.1:8000/api/v1/activate",
+            "activation_public_key_pem": "",
+            "activation_token_v1": "",
+            "account_api_base_url": "http://127.0.0.1:18743/api/v1/account",
+            "account_session_token_v1": "",
+            "account_username": "",
+            "yt_dlp_cookie_source": "browser",
+            "yt_dlp_cookie_browser": "chrome",
             "save_chunk_summaries": False,  # Save intermediate chunk summaries
             "output_dir": str(self.output_dir),
             "audio_output_dir": str(self.audio_dir),
@@ -132,6 +151,8 @@ class Settings:
             try:
                 with open(self.config_file, "r", encoding="utf-8") as f:
                     saved = json.load(f)
+                    if isinstance(saved, dict):
+                        self._loaded_config_keys = set(saved.keys())
                     self._config.update(saved)
                     # Update output_dir if custom path is set
                     if "output_dir" in saved:
@@ -170,6 +191,24 @@ class Settings:
                 site_cookies[target_site] = legacy_cookie
 
         self._config["yt_dlp_site_cookies"] = site_cookies
+        explicit_source = str(self._config.get("yt_dlp_cookie_source", "") or "").strip()
+        loaded_keys = getattr(self, "_loaded_config_keys", None)
+        if loaded_keys is None:
+            source_was_saved = "yt_dlp_cookie_source" in self._config
+        else:
+            source_was_saved = "yt_dlp_cookie_source" in loaded_keys
+        if explicit_source not in ("browser", "manual") or not source_was_saved:
+            legacy_mode = str(self._config.get("yt_dlp_cookie_mode", "") or "").strip().lower()
+            has_manual_cookie = any(value.strip() for value in site_cookies.values())
+            self._config["yt_dlp_cookie_source"] = (
+                "manual" if legacy_mode == "manual" or has_manual_cookie else "browser"
+            )
+
+        browser = str(self._config.get("yt_dlp_cookie_browser", "chrome") or "chrome")
+        browser = browser.strip().lower()
+        self._config["yt_dlp_cookie_browser"] = (
+            browser if browser in self.COOKIE_BROWSER_PRESETS else "chrome"
+        )
         for key in self.DEPRECATED_COOKIE_KEYS:
             self._config.pop(key, None)
 
@@ -179,6 +218,9 @@ class Settings:
             "DEEPSEEK_API_KEY": "api_key",
             "DEEPSEEK_BASE_URL": "api_base_url",
             "DEEPSEEK_MODEL": "model",
+            "LINGYI_ACTIVATION_API_URL": "activation_api_url",
+            "LINGYI_ACTIVATION_PUBLIC_KEY_PEM": "activation_public_key_pem",
+            "LINGYI_ACCOUNT_API_BASE_URL": "account_api_base_url",
         }
         for env_key, config_key in env_map.items():
             val = os.environ.get(env_key)

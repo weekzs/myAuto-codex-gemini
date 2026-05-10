@@ -62,27 +62,48 @@ class DownloaderAndOutputTests(unittest.TestCase):
         self.assertEqual(headers["Origin"], "https://www.bilibili.com")
         self.assertTrue(opts["noplaylist"])
 
-    def test_deprecated_cookie_modes_are_ignored(self):
+    def test_browser_cookie_source_uses_selected_browser_for_supported_domains(self):
         settings = DictSettings(
             {
-                "yt_dlp_cookie_mode": "browser",
+                "yt_dlp_cookie_source": "browser",
                 "yt_dlp_cookie_browser": "edge",
-                "yt_dlp_cookie_file": str(self.temp_dir / "cookies.txt"),
             }
         )
         downloader = BiliDownloader(
             output_dir=str(self.temp_dir / "audio"), settings=settings
         )
 
-        opts = downloader._build_ydl_opts()
+        opts = downloader._build_ydl_opts(source_url="https://www.youtube.com/watch?v=1")
 
+        self.assertEqual(opts["cookiesfrombrowser"], ("edge",))
         self.assertNotIn("cookiefile", opts)
-        self.assertNotIn("cookiesfrombrowser", opts)
         self.assertNotIn("Cookie", opts["http_headers"])
+
+    def test_browser_cookie_source_requires_supported_source_url(self):
+        settings = DictSettings(
+            {
+                "yt_dlp_cookie_source": "browser",
+                "yt_dlp_cookie_browser": "chrome",
+            }
+        )
+        downloader = BiliDownloader(
+            output_dir=str(self.temp_dir / "audio"), settings=settings
+        )
+
+        no_url_opts = downloader._build_ydl_opts()
+        other_domain_opts = downloader._build_ydl_opts(
+            source_url="https://example.com/watch"
+        )
+
+        self.assertNotIn("cookiesfrombrowser", no_url_opts)
+        self.assertNotIn("cookiesfrombrowser", other_domain_opts)
+        self.assertNotIn("Cookie", no_url_opts["http_headers"])
+        self.assertNotIn("Cookie", other_domain_opts["http_headers"])
 
     def test_downloader_options_include_youtube_cookie_for_youtube_domain(self):
         settings = DictSettings(
             {
+                "yt_dlp_cookie_source": "manual",
                 "yt_dlp_site_cookies": {
                     "youtube": "Cookie: SID=abc; HSID=def",
                     "bilibili": "SESSDATA=bili",
@@ -102,6 +123,7 @@ class DownloaderAndOutputTests(unittest.TestCase):
     def test_downloader_options_include_bilibili_cookie_for_bilibili_domain(self):
         settings = DictSettings(
             {
+                "yt_dlp_cookie_source": "manual",
                 "yt_dlp_site_cookies": {
                     "youtube": "SID=yt",
                     "bilibili": "Cookie: SESSDATA=bili; bili_jct=csrf",
@@ -121,6 +143,7 @@ class DownloaderAndOutputTests(unittest.TestCase):
     def test_site_cookies_do_not_cross_domains(self):
         settings = DictSettings(
             {
+                "yt_dlp_cookie_source": "manual",
                 "yt_dlp_site_cookies": {
                     "youtube": "SID=yt",
                     "bilibili": "SESSDATA=bili",
@@ -146,6 +169,7 @@ class DownloaderAndOutputTests(unittest.TestCase):
     def test_site_cookie_requires_source_url(self):
         settings = DictSettings(
             {
+                "yt_dlp_cookie_source": "manual",
                 "yt_dlp_site_cookies": {
                     "youtube": "SID=yt",
                     "bilibili": "SESSDATA=bili",
@@ -162,7 +186,10 @@ class DownloaderAndOutputTests(unittest.TestCase):
 
     def test_bilibili_view_api_uses_bilibili_cookie(self):
         settings = DictSettings(
-            {"yt_dlp_site_cookies": {"bilibili": "SESSDATA=bili"}}
+            {
+                "yt_dlp_cookie_source": "manual",
+                "yt_dlp_site_cookies": {"bilibili": "SESSDATA=bili"},
+            }
         )
         downloader = BiliDownloader(
             output_dir=str(self.temp_dir / "audio"), settings=settings
@@ -193,6 +220,51 @@ class DownloaderAndOutputTests(unittest.TestCase):
         self.assertEqual(data["title"], "ok")
         self.assertEqual(FakeRequests.calls[0]["headers"]["Cookie"], "SESSDATA=bili")
 
+    def test_bilibili_view_api_can_use_browser_cookie_source(self):
+        settings = DictSettings(
+            {
+                "yt_dlp_cookie_source": "browser",
+                "yt_dlp_cookie_browser": "chrome",
+            }
+        )
+        downloader = BiliDownloader(
+            output_dir=str(self.temp_dir / "audio"), settings=settings
+        )
+
+        class FakeJar:
+            def get_cookie_header(self, url):
+                return "SESSDATA=from-browser" if "bilibili.com" in url else ""
+
+        class FakeResponse:
+            def raise_for_status(self):
+                pass
+
+            def json(self):
+                return {"code": 0, "data": {"title": "ok"}}
+
+        class FakeRequests:
+            calls = []
+
+            @classmethod
+            def get(cls, url, headers, timeout):
+                cls.calls.append({"url": url, "headers": headers, "timeout": timeout})
+                return FakeResponse()
+
+        old_requests = downloader_module.requests
+        old_extract = downloader_module.extract_cookies_from_browser
+        downloader_module.requests = FakeRequests
+        downloader_module.extract_cookies_from_browser = lambda browser, logger=None: FakeJar()
+        try:
+            data = downloader._fetch_bilibili_view_data("BV1111111111")
+        finally:
+            downloader_module.requests = old_requests
+            downloader_module.extract_cookies_from_browser = old_extract
+
+        self.assertEqual(data["title"], "ok")
+        self.assertEqual(
+            FakeRequests.calls[0]["headers"]["Cookie"], "SESSDATA=from-browser"
+        )
+
     def test_download_error_strips_ansi_and_points_to_auth_settings(self):
         downloader = BiliDownloader(output_dir=str(self.temp_dir / "audio"))
         raw_error = RuntimeError(
@@ -205,7 +277,8 @@ class DownloaderAndOutputTests(unittest.TestCase):
 
         self.assertNotIn("\x1b", message)
         self.assertIn("设置 → 下载认证", message)
-        self.assertIn("对应站点", message)
+        self.assertIn("自动读取浏览器 Cookie", message)
+        self.assertIn("关闭浏览器", message)
 
     def test_settings_migrates_legacy_cookie_to_youtube(self):
         settings = Settings.__new__(Settings)
@@ -226,6 +299,8 @@ class DownloaderAndOutputTests(unittest.TestCase):
             settings.get("yt_dlp_site_cookies")["youtube"], "SID=legacy"
         )
         self.assertEqual(settings.get("yt_dlp_site_cookies")["bilibili"], "")
+        self.assertEqual(settings.get("yt_dlp_cookie_source"), "manual")
+        self.assertEqual(settings.get("yt_dlp_cookie_browser"), "chrome")
         for key in Settings.DEPRECATED_COOKIE_KEYS:
             self.assertNotIn(key, settings._config)
 
@@ -243,6 +318,30 @@ class DownloaderAndOutputTests(unittest.TestCase):
             settings.get("yt_dlp_site_cookies")["bilibili"], "SESSDATA=legacy"
         )
         self.assertEqual(settings.get("yt_dlp_site_cookies")["youtube"], "")
+        self.assertEqual(settings.get("yt_dlp_cookie_source"), "manual")
+
+    def test_settings_defaults_to_browser_cookie_source(self):
+        settings = Settings.__new__(Settings)
+        settings._config = {}
+
+        settings._normalize_cookie_settings()
+
+        self.assertEqual(settings.get("yt_dlp_cookie_source"), "browser")
+        self.assertEqual(settings.get("yt_dlp_cookie_browser"), "chrome")
+        self.assertEqual(settings.get("yt_dlp_site_cookies")["youtube"], "")
+        self.assertEqual(settings.get("yt_dlp_site_cookies")["bilibili"], "")
+
+    def test_settings_normalizes_unknown_browser_cookie_source(self):
+        settings = Settings.__new__(Settings)
+        settings._config = {
+            "yt_dlp_cookie_source": "browser",
+            "yt_dlp_cookie_browser": "unknown",
+        }
+
+        settings._normalize_cookie_settings()
+
+        self.assertEqual(settings.get("yt_dlp_cookie_source"), "browser")
+        self.assertEqual(settings.get("yt_dlp_cookie_browser"), "chrome")
 
     def test_parse_ugc_season_playlist_from_bilibili_view_data(self):
         view_data = {

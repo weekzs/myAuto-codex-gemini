@@ -1,8 +1,0 @@
-{
-   "description": {
-      "message": "Luo tarkkoja YouTube-transkriptioita ja yhteenvedot tekoälyn avulla. Lataa tekstitykset yhdellä napsautuksella."
-   },
-   "name": {
-      "message": "NoteGPT: YouTube-transkriptiogeneraattori ja tiivistäjä"
-   }
-}

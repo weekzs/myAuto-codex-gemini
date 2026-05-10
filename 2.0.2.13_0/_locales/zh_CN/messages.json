@@ -1,8 +1,0 @@
-{
-   "description": {
-      "message": "NoteGPT摘要生成器: 使用ChatGPT & DeepSeek & Claude & Gemini快速提取和总结YouTube视频字幕, 并支持YouTube视频字幕一键下载."
-   },
-   "name": {
-      "message": "NoteGPT: YouTube视频摘要生成器 | ChatGPT & DeepSeek & Claude AI助手 | AI侧边栏 | PDF总结"
-   }
-}

@@ -27,6 +27,7 @@ from PyQt6.QtWidgets import (
     QMessageBox,
     QCheckBox,
     QApplication,
+    QProgressDialog,
     QScrollArea,
     QSizePolicy,
     QSpacerItem,
@@ -38,13 +39,13 @@ from src.config.settings import Settings
 from src.summarizer.ai_summarizer import AISummarizer
 from src.downloader.bili_downloader import BiliDownloader
 from src.screenshot.video_screenshotter import VideoScreenshotter
-from src.licensing.license_manager import LicenseManager
+from src.licensing.account_manager import AccountManager
 from src.utils.logger import setup_logger
-from src.utils.machine_id import get_machine_id
 
 from src.gui_pyqt.controller import VideoProcessController
 from src.gui_pyqt.workers import ProcessingWorker
-from src.gui_pyqt.dialogs import ActivationDialog, SettingsDialog, EpisodeSelectorDialog
+from src.gui_pyqt.dialogs import AccountDialog, SettingsDialog, EpisodeSelectorDialog
+from src.gui_pyqt.dialogs.account_dialog import AccountActionWorker
 
 
 class _LogSignalBridge(QObject):
@@ -93,7 +94,7 @@ class MainWindow(QMainWindow):
     ONLINE_URL_PLACEHOLDER = "粘贴 B站 / YouTube 视频链接"
     ONLINE_COOKIE_HINT = (
         "需要登录态或遇到风控、解析失败时，可到 设置 -> 下载认证，"
-        "选择对应站点后粘贴 Cookie。"
+        "使用自动读取浏览器 Cookie；自动读取失败时再切换到手动粘贴。"
     )
 
     # Signals for cross-thread probe callbacks
@@ -105,7 +106,7 @@ class MainWindow(QMainWindow):
         # ── Core services ─────
         self.settings = Settings()
         self.logger = setup_logger(self.settings.logs_dir)
-        self.license_manager = LicenseManager()
+        self.account_manager = AccountManager(self.settings)
         self.summarizer = AISummarizer(self.settings)
         self.downloader = BiliDownloader(
             output_dir=str(self.settings.audio_dir),
@@ -150,8 +151,8 @@ class MainWindow(QMainWindow):
         self._attach_gui_log_handler()
         self._refresh_source_mode()
 
-        if not self.license_manager.is_activated():
-            self.append_log("当前未激活，可点击右上角【激活】按钮")
+        if not self.account_manager.is_logged_in():
+            self.append_log("当前未登录，点击【开始生成】时会提示登录账号。")
 
         # ── Cross-thread probe signals ─────
         self._probe_result_signal.connect(self._on_probe_result)
@@ -299,14 +300,14 @@ class MainWindow(QMainWindow):
         right = QHBoxLayout()
         right.setSpacing(8)
 
-        self.license_badge = QLabel()
-        self._update_license_badge()
-        right.addWidget(self.license_badge)
+        self.account_badge = QLabel()
+        self.account_btn = QPushButton("登录")
+        self.account_btn.setObjectName("headerButton")
+        self.account_btn.clicked.connect(self._on_account_button_clicked)
+        self._update_account_badge()
+        right.addWidget(self.account_badge)
 
-        activate_btn = QPushButton("激活")
-        activate_btn.setObjectName("headerButton")
-        activate_btn.clicked.connect(self._open_activation)
-        right.addWidget(activate_btn)
+        right.addWidget(self.account_btn)
 
         settings_btn = QPushButton("设置")
         settings_btn.setObjectName("headerButton")
@@ -671,64 +672,97 @@ class MainWindow(QMainWindow):
             count = len(note_stems)
         self.file_count_label.setText(f"已生成 {count} 份笔记")
 
-    def _update_license_badge(self):
-        if self.license_manager.is_activated():
-            self.license_badge.setText("已激活")
-            self.license_badge.setObjectName("activatedBadge")
+    def _update_account_badge(self):
+        if self.account_manager.is_logged_in():
+            username = self.account_manager.get_username()
+            self.account_badge.setText(f"已登录 {username}" if username else "已登录")
+            self.account_badge.setObjectName("activatedBadge")
+            self.account_btn.setText("账号")
         else:
-            self.license_badge.setText("未激活")
-            self.license_badge.setObjectName("notActivatedBadge")
-        self.license_badge.style().unpolish(self.license_badge)
-        self.license_badge.style().polish(self.license_badge)
+            self.account_badge.setText("未登录")
+            self.account_badge.setObjectName("notActivatedBadge")
+            self.account_btn.setText("登录")
+        self.account_badge.style().unpolish(self.account_badge)
+        self.account_badge.style().polish(self.account_badge)
 
     # ================================================================
-    #  License
+    #  Account
     # ================================================================
 
     def check_license_on_start(self) -> bool:
-        """Check license on startup. Returns True if app should continue."""
-        if self.license_manager.is_activated():
-            return True
+        """Compatibility hook: the app now always opens the main window."""
+        return True
 
-        # 未激活，弹出提示（带复制联系方式按钮）
-        contact_info = "微信：15558211176\nQQ：2164138542"
-
-        dlg = QMessageBox(self)
-        dlg.setWindowTitle("软件未激活")
-        dlg.setIcon(QMessageBox.Icon.Question)
-        dlg.setText(
-            "当前软件未激活，无法使用。\n\n"
-            "请联系开发者获取授权码：\n"
-            f"  {contact_info}\n\n"
-            "是否现在输入授权码？"
-        )
-
-        yes_btn = dlg.addButton("输入授权码", QMessageBox.ButtonRole.AcceptRole)
-        copy_btn = dlg.addButton("复制联系方式", QMessageBox.ButtonRole.ActionRole)
-        no_btn = dlg.addButton("退出", QMessageBox.ButtonRole.RejectRole)
-
-        dlg.setDefaultButton(yes_btn)
-
-        while True:
-            dlg.exec()
-            clicked = dlg.clickedButton()
-            if clicked == copy_btn:
-                clipboard = QApplication.clipboard()
-                if clipboard:
-                    clipboard.setText(contact_info)
-                continue  # 复制后不关闭，让用户继续选择
-            break
-
-        if clicked == yes_btn:
-            self._open_activation()
-            return self.license_manager.is_activated()
-        return False
-
-    def _open_activation(self):
-        machine_id = get_machine_id()
-        dlg = ActivationDialog(self, self.license_manager, machine_id)
+    def _open_account_dialog(self, initial_mode: str = "login"):
+        dlg = AccountDialog(self, self.account_manager, initial_mode=initial_mode)
         dlg.exec()
-        self._update_license_badge()
+        self._update_account_badge()
+        return self.account_manager.is_logged_in()
+
+    def _on_account_button_clicked(self):
+        if not self.account_manager.is_logged_in():
+            self._open_account_dialog("login")
+            return
+
+        username = self.account_manager.get_username() or "当前账号"
+        dlg = QMessageBox(self)
+        dlg.setWindowTitle("账号")
+        dlg.setIcon(QMessageBox.Icon.Information)
+        dlg.setText(f"已登录：{username}")
+        dlg.setInformativeText("开始生成前会自动联网校验账号状态。")
+        logout_btn = dlg.addButton("退出登录", QMessageBox.ButtonRole.DestructiveRole)
+        relogin_btn = dlg.addButton("重新登录", QMessageBox.ButtonRole.AcceptRole)
+        dlg.addButton("关闭", QMessageBox.ButtonRole.RejectRole)
+        dlg.exec()
+
+        clicked = dlg.clickedButton()
+        if clicked == logout_btn:
+            self._run_account_action("logout", "正在退出登录...")
+            self._update_account_badge()
+        elif clicked == relogin_btn:
+            self.account_manager.clear_session()
+            self._update_account_badge()
+            self._open_account_dialog("login")
+
+    def _run_account_action(self, action: str, message: str):
+        progress = QProgressDialog(message, None, 0, 0, self)
+        progress.setWindowTitle("账号")
+        progress.setWindowModality(Qt.WindowModality.ApplicationModal)
+        progress.setCancelButton(None)
+        progress.setMinimumDuration(0)
+        result_box = {"ok": False, "message": "", "error_code": ""}
+        worker = AccountActionWorker(self.account_manager, action)
+
+        def _finished(ok: bool, finished_message: str, error_code: str):
+            result_box.update({"ok": ok, "message": finished_message, "error_code": error_code})
+            progress.close()
+
+        worker.finished_with_result.connect(_finished)
+        worker.finished.connect(worker.deleteLater)
+        worker.start()
+        progress.exec()
+        worker.wait(1000)
+        return result_box
+
+    def _verify_saved_account_session(self):
+        result_box = self._run_account_action("verify", "正在校验账号状态...")
+        self._update_account_badge()
+        return result_box
+
+    def _ensure_account_for_generation(self) -> bool:
+        if self.account_manager.has_saved_session():
+            result = self._verify_saved_account_session()
+            if result["ok"]:
+                return True
+            if result["error_code"] in ("network_error", "server_error", "missing_url", "account_error"):
+                QMessageBox.warning(self, "账号校验失败", result["message"] or "账号服务暂时不可用，请稍后重试。")
+                return False
+            self.append_log(result["message"] or "登录状态已失效，请重新登录。")
+
+        logged_in = self._open_account_dialog("login")
+        if logged_in:
+            self.append_log("账号已登录，继续生成任务。")
+        return logged_in
 
     # ================================================================
     #  Settings
@@ -914,6 +948,9 @@ class MainWindow(QMainWindow):
             self._worker = None
 
     def _on_start(self):
+        if not self._ensure_account_for_generation():
+            return
+
         # Validate settings
         errors = self.settings.validate()
         if errors:

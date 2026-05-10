@@ -1,1 +1,0 @@
-import{_ as o,f as t,o as a,b as s}from"./theme-CEdMKujT.js";import"./_commonjsHelpers-C6GC9D_F.js";const n={},r={class:"side-container"};function c(d,e){return a(),t("div",r,[...e[0]||(e[0]=[s("svg",{class:"pdf-svg","aria-hidden":"true"},[s("use",{"xlink:href":"#icon-PDF2"})],-1)])])}const f=o(n,[["render",c],["__scopeId","data-v-0096a5de"]]);export{f as default};

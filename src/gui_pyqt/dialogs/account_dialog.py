@@ -1,0 +1,319 @@
+"""Account login and redeem-code registration dialog."""
+
+from __future__ import annotations
+
+from PyQt6.QtCore import QThread, QTimer, Qt, pyqtSignal
+from PyQt6.QtWidgets import (
+    QApplication,
+    QDialog,
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QPushButton,
+    QStackedWidget,
+    QVBoxLayout,
+    QWidget,
+)
+
+
+class AccountActionWorker(QThread):
+    finished_with_result = pyqtSignal(bool, str, str)
+
+    def __init__(self, account_manager, action: str, payload: dict | None = None):
+        super().__init__()
+        self.account_manager = account_manager
+        self.action = action
+        self.payload = dict(payload or {})
+
+    def run(self):
+        if self.action == "register":
+            result = self.account_manager.register_with_result(
+                self.payload.get("username", ""),
+                self.payload.get("password", ""),
+                self.payload.get("redeem_code", ""),
+            )
+        elif self.action == "verify":
+            result = self.account_manager.verify_session_with_result()
+        elif self.action == "logout":
+            result = self.account_manager.logout_with_result()
+        else:
+            result = self.account_manager.login_with_result(
+                self.payload.get("username", ""),
+                self.payload.get("password", ""),
+            )
+        self.finished_with_result.emit(result.ok, result.message, result.error_code)
+
+
+class AccountDialog(QDialog):
+    CONTACT_GROUP = "479970475"
+
+    def __init__(self, parent, account_manager, initial_mode: str = "login"):
+        super().__init__(parent)
+        self.account_manager = account_manager
+        self.account_success = False
+        self._worker: AccountActionWorker | None = None
+
+        self.setWindowTitle("账号登录")
+        self.setModal(True)
+        self.setMinimumSize(480, 540)
+        self.resize(500, 580)
+
+        self._setup_ui()
+        if initial_mode == "register":
+            self._show_register()
+        else:
+            self._show_login()
+
+    def _setup_ui(self):
+        root = QVBoxLayout(self)
+        root.setContentsMargins(22, 22, 22, 22)
+        root.setSpacing(0)
+
+        card = QFrame()
+        card.setObjectName("accountDialogCard")
+        card_layout = QVBoxLayout(card)
+        card_layout.setContentsMargins(30, 28, 30, 26)
+        card_layout.setSpacing(14)
+
+        title = QLabel("凌一笔记")
+        title.setObjectName("accountDialogTitle")
+        title.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        card_layout.addWidget(title)
+
+        self.hint_label = QLabel("登录账号后即可开始生成笔记")
+        self.hint_label.setObjectName("accountDialogSubtitle")
+        self.hint_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.hint_label.setWordWrap(True)
+        card_layout.addWidget(self.hint_label)
+
+        mode_bar = QFrame()
+        mode_bar.setObjectName("accountModeBar")
+        mode_layout = QHBoxLayout(mode_bar)
+        mode_layout.setContentsMargins(4, 4, 4, 4)
+        mode_layout.setSpacing(4)
+
+        self.login_tab_btn = QPushButton("登录")
+        self.login_tab_btn.setObjectName("accountModeTab")
+        self.login_tab_btn.setCheckable(True)
+        self.login_tab_btn.clicked.connect(self._show_login)
+        mode_layout.addWidget(self.login_tab_btn)
+
+        self.register_tab_btn = QPushButton("注册")
+        self.register_tab_btn.setObjectName("accountModeTab")
+        self.register_tab_btn.setCheckable(True)
+        self.register_tab_btn.clicked.connect(self._show_register)
+        mode_layout.addWidget(self.register_tab_btn)
+        card_layout.addWidget(mode_bar)
+
+        self.stack = QStackedWidget()
+        self.login_page = self._build_login_page()
+        self.register_page = self._build_register_page()
+        self.stack.addWidget(self.login_page)
+        self.stack.addWidget(self.register_page)
+        card_layout.addWidget(self.stack, 1)
+
+        self.status_label = QLabel("")
+        self.status_label.setObjectName("hintLabel")
+        self.status_label.setWordWrap(True)
+        self.status_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.status_label.setMinimumHeight(24)
+        card_layout.addWidget(self.status_label)
+
+        card_layout.addWidget(self._build_contact_row())
+
+        button_row = QHBoxLayout()
+        button_row.setContentsMargins(0, 4, 0, 0)
+        button_row.setSpacing(10)
+
+        self.close_btn = QPushButton("关闭")
+        self.close_btn.setObjectName("secondaryButton")
+        self.close_btn.setMinimumHeight(42)
+        self.close_btn.clicked.connect(self.reject)
+        button_row.addWidget(self.close_btn)
+
+        self.submit_btn = QPushButton("登录")
+        self.submit_btn.setObjectName("primaryButton")
+        self.submit_btn.setMinimumHeight(42)
+        self.submit_btn.clicked.connect(self._submit)
+        button_row.addWidget(self.submit_btn, 2)
+        card_layout.addLayout(button_row)
+
+        root.addWidget(card)
+
+    def _build_login_page(self) -> QWidget:
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(0, 12, 0, 0)
+        layout.setSpacing(10)
+
+        self.login_username = self._new_line_edit("输入账号")
+        self.login_username.setText(self.account_manager.get_username())
+        self._add_field(layout, "账号", self.login_username)
+
+        self.login_password = self._new_line_edit("输入密码", password=True)
+        self.login_password.returnPressed.connect(self._submit)
+        self._add_field(layout, "密码", self.login_password)
+
+        tip = QLabel("登录状态会保存在本机；开始生成前会联网校验账号状态。")
+        tip.setObjectName("hintLabel")
+        tip.setWordWrap(True)
+        layout.addWidget(tip)
+        layout.addStretch()
+        return page
+
+    def _build_register_page(self) -> QWidget:
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(0, 12, 0, 0)
+        layout.setSpacing(10)
+
+        self.register_username = self._new_line_edit("3-40 个字符")
+        self._add_field(layout, "账号", self.register_username)
+
+        self.register_password = self._new_line_edit("至少 6 位", password=True)
+        self._add_field(layout, "密码", self.register_password)
+
+        self.register_code = self._new_line_edit("粘贴兑换码")
+        self.register_code.returnPressed.connect(self._submit)
+        self._add_field(layout, "兑换码", self.register_code)
+
+        tip = QLabel("注册成功后会自动登录，并继续本次生成操作。")
+        tip.setObjectName("hintLabel")
+        tip.setWordWrap(True)
+        layout.addWidget(tip)
+        layout.addStretch()
+        return page
+
+    def _build_contact_row(self) -> QFrame:
+        frame = QFrame()
+        frame.setObjectName("accountContactBox")
+        layout = QHBoxLayout(frame)
+        layout.setContentsMargins(12, 10, 12, 10)
+        layout.setSpacing(8)
+
+        label = QLabel("兑换码咨询 QQ 群")
+        label.setObjectName("accountFieldLabel")
+        layout.addWidget(label)
+
+        self.contact_group_entry = QLineEdit(self.CONTACT_GROUP)
+        self.contact_group_entry.setObjectName("copyableContact")
+        self.contact_group_entry.setReadOnly(True)
+        self.contact_group_entry.setCursorPosition(0)
+        self.contact_group_entry.setMinimumHeight(34)
+        layout.addWidget(self.contact_group_entry, 1)
+
+        copy_btn = QPushButton("复制")
+        copy_btn.setObjectName("quickButton")
+        copy_btn.setMinimumWidth(70)
+        copy_btn.clicked.connect(self._copy_contact_group)
+        layout.addWidget(copy_btn)
+        return frame
+
+    def _new_line_edit(self, placeholder: str, password: bool = False) -> QLineEdit:
+        edit = QLineEdit()
+        edit.setObjectName("authField")
+        edit.setPlaceholderText(placeholder)
+        edit.setMinimumHeight(42)
+        if password:
+            edit.setEchoMode(QLineEdit.EchoMode.Password)
+        return edit
+
+    def _add_field(self, layout: QVBoxLayout, label_text: str, widget: QLineEdit):
+        label = QLabel(label_text)
+        label.setObjectName("accountFieldLabel")
+        layout.addWidget(label)
+        layout.addWidget(widget)
+
+    def _show_login(self):
+        self.stack.setCurrentWidget(self.login_page)
+        self.hint_label.setText("登录账号后即可开始生成笔记")
+        self.submit_btn.setText("登录")
+        self.status_label.setText("")
+        self.login_tab_btn.setChecked(True)
+        self.register_tab_btn.setChecked(False)
+        if self.login_username.text().strip():
+            self.login_password.setFocus()
+        else:
+            self.login_username.setFocus()
+
+    def _show_register(self):
+        self.stack.setCurrentWidget(self.register_page)
+        self.hint_label.setText("没有账号时，用兑换码开通账号")
+        self.submit_btn.setText("注册并登录")
+        self.status_label.setText("")
+        self.login_tab_btn.setChecked(False)
+        self.register_tab_btn.setChecked(True)
+        self.register_username.setFocus()
+
+    def _copy_contact_group(self):
+        clipboard = QApplication.clipboard()
+        if clipboard:
+            clipboard.setText(self.CONTACT_GROUP)
+        self.contact_group_entry.setFocus()
+        self.contact_group_entry.selectAll()
+
+    def _refresh_style(self, widget):
+        widget.style().unpolish(widget)
+        widget.style().polish(widget)
+
+    def _set_busy(self, busy: bool):
+        self.submit_btn.setEnabled(not busy)
+        self.close_btn.setEnabled(not busy)
+        self.login_tab_btn.setEnabled(not busy)
+        self.register_tab_btn.setEnabled(not busy)
+        for widget in (
+            self.login_username,
+            self.login_password,
+            self.register_username,
+            self.register_password,
+            self.register_code,
+        ):
+            widget.setEnabled(not busy)
+
+    def _submit(self):
+        if self.stack.currentWidget() == self.register_page:
+            username = self.register_username.text().strip()
+            password = self.register_password.text()
+            redeem_code = self.register_code.text().strip()
+            if not username or not password or not redeem_code:
+                self._show_error("请填写账号、密码和兑换码。")
+                return
+            payload = {"username": username, "password": password, "redeem_code": redeem_code}
+            action = "register"
+            status = "正在注册账号..."
+        else:
+            username = self.login_username.text().strip()
+            password = self.login_password.text()
+            if not username or not password:
+                self._show_error("请填写账号和密码。")
+                return
+            payload = {"username": username, "password": password}
+            action = "login"
+            status = "正在登录..."
+
+        self.status_label.setText(status)
+        self.status_label.setObjectName("hintLabel")
+        self._refresh_style(self.status_label)
+        self._set_busy(True)
+        self._worker = AccountActionWorker(self.account_manager, action, payload)
+        self._worker.finished_with_result.connect(self._on_action_finished)
+        self._worker.finished.connect(self._worker.deleteLater)
+        self._worker.start()
+
+    def _show_error(self, message: str):
+        self.status_label.setText(message)
+        self.status_label.setObjectName("errorLabel")
+        self._refresh_style(self.status_label)
+
+    def _on_action_finished(self, ok: bool, message: str, _error_code: str):
+        self._set_busy(False)
+        if ok:
+            self.status_label.setText(message or "登录成功。")
+            self.status_label.setObjectName("successLabel")
+            self._refresh_style(self.status_label)
+            self.account_success = True
+            QTimer.singleShot(350, self.accept)
+            return
+
+        self._show_error(message or "操作失败，请稍后重试。")

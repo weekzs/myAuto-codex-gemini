@@ -1,9 +1,9 @@
 @echo off
 chcp 65001 >nul
-title LingYi Notes v6.0
+title LingYi Notes
 
 echo ========================================
-echo LingYi Notes v6.0 - Starting...
+echo LingYi Notes - Starting...
 echo ========================================
 echo.
 

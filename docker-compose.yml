@@ -1,0 +1,23 @@
+services:
+  lingyi-account:
+    build: .
+    container_name: lingyi-account
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${LINGYI_ACCOUNT_SERVICE_PORT:-18743}:18743"
+    environment:
+      LINGYI_ACTIVATION_AUTO_APP: "0"
+      LINGYI_ACTIVATION_DB: "/data/activation/activation_codes.sqlite3"
+      LINGYI_ACTIVATION_EXPORT_DIR: "/data/activation/exports"
+      LINGYI_ACTIVATION_PRIVATE_KEY_FILE: "/data/activation/secure/activation_private.pem"
+      LINGYI_CODE_HASH_PEPPER: "${LINGYI_CODE_HASH_PEPPER:-}"
+      LINGYI_ADMIN_API_KEY: "${LINGYI_ADMIN_API_KEY:-}"
+      LINGYI_COOKIE_SECURE: "${LINGYI_COOKIE_SECURE:-0}"
+    volumes:
+      - ./data/activation:/data/activation
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:18743/healthz', timeout=3).read()"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
