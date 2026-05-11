@@ -1,0 +1,13 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(python -c \"from src.gui_pyqt.main_window import MainWindow; print\\('MainWindow import OK'\\)\")",
+      "Bash(python -m py_compile src/gui_pyqt/main_window.py)",
+      "Bash(python -m py_compile src/summarizer/html_exporter.py)",
+      "Bash(python -m py_compile src/summarizer/ai_summarizer.py)",
+      "Bash(python -m py_compile src/config/settings.py)",
+      "Bash(echo \"exit: $?\")",
+      "Bash(git:*)"
+    ]
+  }
+}

@@ -57,8 +57,8 @@ class AccountDialog(QDialog):
 
         self.setWindowTitle("账号登录")
         self.setModal(True)
-        self.setMinimumSize(740, 500)
-        self.resize(780, 540)
+        self.setMinimumSize(400, 480)
+        self.resize(480, 520)
 
         self._setup_ui()
         if initial_mode == "register":
@@ -68,90 +68,35 @@ class AccountDialog(QDialog):
 
     def _setup_ui(self):
         root = QVBoxLayout(self)
-        root.setContentsMargins(18, 18, 18, 18)
+        root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
 
         shell = QFrame()
         shell.setObjectName("accountDialogCard")
-        shell_layout = QHBoxLayout(shell)
+        shell_layout = QVBoxLayout(shell)
         shell_layout.setContentsMargins(0, 0, 0, 0)
         shell_layout.setSpacing(0)
 
-        shell_layout.addWidget(self._build_brand_panel())
         shell_layout.addWidget(self._build_form_panel(), 1)
         root.addWidget(shell)
-
-    def _build_brand_panel(self) -> QFrame:
-        panel = QFrame()
-        panel.setObjectName("accountBrandPanel")
-        panel.setMinimumWidth(250)
-        panel.setMaximumWidth(270)
-
-        layout = QVBoxLayout(panel)
-        layout.setContentsMargins(28, 30, 24, 28)
-        layout.setSpacing(18)
-
-        title = QLabel("凌一笔记")
-        title.setObjectName("accountBrandTitle")
-        layout.addWidget(title)
-
-        subtitle = QLabel("登录账号后使用生成笔记功能")
-        subtitle.setObjectName("accountBrandSubtitle")
-        subtitle.setWordWrap(True)
-        layout.addWidget(subtitle)
-
-        features = [
-            "未登录也能进入主界面",
-            "开始生成前联网校验账号",
-            "同账号新设备登录会让旧会话失效",
-        ]
-        for text in features:
-            item = QLabel(f"• {text}")
-            item.setObjectName("accountBrandItem")
-            item.setWordWrap(True)
-            layout.addWidget(item)
-
-        layout.addStretch(1)
-
-        contact_hint = QLabel("兑换码咨询 QQ 群")
-        contact_hint.setObjectName("accountBrandContact")
-        layout.addWidget(contact_hint)
-
-        group_row = QHBoxLayout()
-        group_row.setContentsMargins(0, 0, 0, 0)
-        group_row.setSpacing(8)
-
-        self.contact_group_entry = QLineEdit(self.CONTACT_GROUP)
-        self.contact_group_entry.setObjectName("copyableContact")
-        self.contact_group_entry.setReadOnly(True)
-        self.contact_group_entry.setCursorPosition(0)
-        self.contact_group_entry.setMinimumHeight(34)
-        group_row.addWidget(self.contact_group_entry, 1)
-
-        copy_btn = QPushButton("复制")
-        copy_btn.setObjectName("quickButton")
-        copy_btn.setMinimumWidth(66)
-        copy_btn.clicked.connect(self._copy_contact_group)
-        group_row.addWidget(copy_btn)
-        layout.addLayout(group_row)
-
-        return panel
 
     def _build_form_panel(self) -> QFrame:
         panel = QFrame()
         panel.setObjectName("accountFormPanel")
 
         layout = QVBoxLayout(panel)
-        layout.setContentsMargins(32, 30, 32, 28)
+        layout.setContentsMargins(32, 28, 32, 28)
         layout.setSpacing(16)
 
         self.form_title = QLabel("欢迎回来")
         self.form_title.setObjectName("accountDialogTitle")
+        self.form_title.setAlignment(Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(self.form_title)
 
         self.hint_label = QLabel("输入账号和密码继续使用。")
         self.hint_label.setObjectName("accountDialogSubtitle")
         self.hint_label.setWordWrap(True)
+        self.hint_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(self.hint_label)
 
         mode_bar = QFrame()
@@ -203,6 +148,12 @@ class AccountDialog(QDialog):
         self.submit_btn.clicked.connect(self._submit)
         button_row.addWidget(self.submit_btn, 2)
         layout.addLayout(button_row)
+
+        # Move contact info to bottom
+        contact_hint = QLabel(f"兑换码咨询 QQ 群：{self.CONTACT_GROUP}")
+        contact_hint.setObjectName("hintLabel")
+        contact_hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        layout.addWidget(contact_hint)
 
         return panel
 

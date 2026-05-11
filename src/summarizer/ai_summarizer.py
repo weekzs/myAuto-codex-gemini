@@ -1064,24 +1064,24 @@ class AISummarizer:
         if image_mode:
             model = (self.settings.model or "").lower()
             if "gpt-4.1" in model or "gpt-4o" in model or "claude" in model:
-                configured = min(configured, 7200)
+                configured = min(configured, 8000)
             elif "deepseek" in model:
-                configured = min(configured, 6500)
+                configured = min(configured, 7200)
             else:
-                configured = min(configured, 6200)
+                configured = min(configured, 6800)
         else:
-            configured = min(configured, 5500)
+            configured = min(configured, 6500)
 
         # Reduce for very long inputs to stay within context window
         text_len = len(text or "")
         if text_len > 60000:
-            configured = min(configured, 3200)
-        elif text_len > 40000:
-            configured = min(configured, 3800)
-        elif text_len > 24000:
-            configured = min(configured, 4200)
-        elif text_len > 16000:
             configured = min(configured, 4800)
+        elif text_len > 40000:
+            configured = min(configured, 5200)
+        elif text_len > 24000:
+            configured = min(configured, 5600)
+        elif text_len > 16000:
+            configured = min(configured, 6000)
 
         return max(1000, configured)
 
@@ -1095,17 +1095,17 @@ class AISummarizer:
         """
         model = (self.settings.model or "").lower()
         if "deepseek-reasoner" in model:
-            return 5200 if image_mode else 4500
+            return 5800 if image_mode else 5000
         if "deepseek-chat" in model:
-            return 5600 if image_mode else 5000
+            return 6200 if image_mode else 5500
         if "gpt-4.1" in model or "gpt-4o" in model:
-            return 6200 if image_mode else 5500
+            return 7000 if image_mode else 6000
         if "claude" in model:
-            return 6200 if image_mode else 5500
+            return 7000 if image_mode else 6000
         if "qwen" in model or "glm" in model:
-            return 5200 if image_mode else 4500
+            return 5800 if image_mode else 5000
         # Conservative fallback
-        return 4800 if image_mode else 4000
+        return 5200 if image_mode else 4500
 
     def _get_auto_strategy(
         self,
@@ -1243,6 +1243,13 @@ class AISummarizer:
         # Unclosed LaTeX block
         if s.count("$$") % 2 == 1:
             return True
+        # List item started but not finished (e.g. "- **Q:** " at the very end)
+        last_line = s.splitlines()[-1].strip() if s.splitlines() else ""
+        if re.match(r"^[-*]\s+\*\*[^*]+\*\*\s*$", last_line):
+            return True
+        # Numbered item started but cut off (e.g. "3. ")
+        if re.match(r"^\d+\.\s*$", last_line):
+            return True
         return False
 
     def _finish_reason_indicates_truncation(self, finish_reason: Optional[str]) -> bool:
@@ -1331,7 +1338,7 @@ class AISummarizer:
                     },
                     {"role": "user", "content": prompt},
                 ],
-                max_tokens=min(3500, self._get_safe_max_tokens(existing_summary)),
+                max_tokens=min(4500, self._get_safe_max_tokens(existing_summary)),
                 temperature=self.settings.temperature,
             )
             if stop_callback and stop_callback():

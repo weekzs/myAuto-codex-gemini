@@ -25,6 +25,7 @@ a = Analysis(
     ],
     datas=[
         ('src/gui_pyqt/styles', 'src/gui_pyqt/styles'),
+        ('assets', 'assets'),
     ],
     hiddenimports=[
         'PyQt6',
@@ -72,7 +73,7 @@ exe = EXE(
     console=False,
     disable_windowed_traceback=False,
     argv_emulation=False,
-    icon=None,
+    icon='assets/app_icon.ico',
 )
 
 coll = COLLECT(

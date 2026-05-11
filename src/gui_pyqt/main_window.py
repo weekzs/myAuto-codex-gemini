@@ -31,9 +31,13 @@ from PyQt6.QtWidgets import (
     QScrollArea,
     QSizePolicy,
     QSpacerItem,
+    QTableWidget,
+    QTableWidgetItem,
+    QHeaderView,
+    QAbstractItemView,
 )
 from PyQt6.QtCore import Qt, QTimer, QObject, pyqtSignal
-from PyQt6.QtGui import QTextCursor, QFont
+from PyQt6.QtGui import QTextCursor, QFont, QIcon
 
 from src.config.settings import Settings
 from src.summarizer.ai_summarizer import AISummarizer
@@ -43,7 +47,7 @@ from src.licensing.account_manager import AccountManager
 from src.utils.logger import setup_logger
 
 from src.gui_pyqt.controller import VideoProcessController
-from src.gui_pyqt.workers import ProcessingWorker
+from src.gui_pyqt.workers import ProcessingWorker, WeChatScanWorker
 from src.gui_pyqt.dialogs import AccountDialog, SettingsDialog, EpisodeSelectorDialog
 from src.gui_pyqt.dialogs.account_dialog import AccountActionWorker
 
@@ -76,11 +80,13 @@ class MainWindow(QMainWindow):
     """Main application window — single-column card-flow layout."""
 
     COMBO_ARROW_ICON = Path(__file__).resolve().parent / "styles" / "chevron-down.svg"
+    APP_ICON = Path(__file__).resolve().parents[2] / "assets" / "app_icon.ico"
 
     # Source mode constants
     MODE_BILI = 0
-    MODE_SUBTITLE = 1
-    MODE_VIDEO = 2
+    MODE_WECHAT = 1
+    MODE_SUBTITLE = 2
+    MODE_VIDEO = 3
     OUTPUT_FORMAT_LABELS = {
         "Markdown": "markdown",
         "HTML": "html",
@@ -134,9 +140,12 @@ class MainWindow(QMainWindow):
         # ── State ─────
         self.subtitle_files = []
         self.video_files = []
+        self.wechat_videos = []
         self.last_output_files = []
         self.is_processing = False
         self._worker = None
+        self._wechat_scan_worker = None
+        self._active_wechat_signatures = set()
         self._last_log_text = None
         self._last_log_ts = 0.0
         self._current_mode = self.MODE_BILI
@@ -167,6 +176,9 @@ class MainWindow(QMainWindow):
         if self._worker and self._worker.isRunning():
             self._worker.stop()
             self._worker.wait(5000)
+        if self._wechat_scan_worker and self._wechat_scan_worker.isRunning():
+            self._wechat_scan_worker.requestInterruption()
+            self._wechat_scan_worker.wait(1500)
         event.accept()
 
     # ================================================================
@@ -175,8 +187,10 @@ class MainWindow(QMainWindow):
 
     def _setup_window(self):
         self.setWindowTitle(f"{Settings.APP_NAME} v{Settings.APP_VERSION}")
-        self.setMinimumSize(860, 640)
-        self.resize(980, 780)
+        if self.APP_ICON.exists():
+            self.setWindowIcon(QIcon(str(self.APP_ICON)))
+        self.setMinimumSize(980, 780)
+        self.resize(1120, 860)
         screen = QApplication.primaryScreen()
         if screen:
             g = screen.availableGeometry()
@@ -187,9 +201,9 @@ class MainWindow(QMainWindow):
 
     def _style_combo_box(self, combo):
         """Use a stable font and SVG arrow for combo boxes."""
-        popup_font = QFont("Microsoft YaHei UI", 10)
-        if popup_font.pointSize() <= 0:
-            popup_font.setPointSize(10)
+        popup_font = QFont()
+        popup_font.setFamily("Microsoft YaHei UI")
+        popup_font.setPointSize(10)
 
         combo.setFont(popup_font)
         if combo.view():
@@ -252,12 +266,16 @@ class MainWindow(QMainWindow):
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
 
         scroll_content = QWidget()
-        self.main_layout = QVBoxLayout(scroll_content)
-        self.main_layout.setContentsMargins(28, 22, 28, 22)
-        self.main_layout.setSpacing(16)
+        self.root_layout = QVBoxLayout(scroll_content)
+        self.root_layout.setContentsMargins(28, 22, 28, 22)
+        self.root_layout.setSpacing(14)
 
         self._build_header()
-        self._build_source_selector()
+
+        # Single-column flow — no sidebar
+        self.main_layout = QVBoxLayout()
+        self.main_layout.setContentsMargins(0, 0, 0, 0)
+        self.main_layout.setSpacing(14)
         self._build_input_area()
         self._build_options()
         self._build_action_buttons()
@@ -265,7 +283,7 @@ class MainWindow(QMainWindow):
         self._build_log_area()
         self._build_footer()
 
-        self.main_layout.addStretch()
+        self.root_layout.addLayout(self.main_layout, 1)
 
         scroll.setWidget(scroll_content)
 
@@ -278,8 +296,13 @@ class MainWindow(QMainWindow):
     def _build_header(self):
         card = QFrame()
         card.setObjectName("headerCard")
-        layout = QHBoxLayout(card)
-        layout.setContentsMargins(20, 14, 20, 14)
+        outer_layout = QVBoxLayout(card)
+        outer_layout.setContentsMargins(20, 14, 20, 12)
+        outer_layout.setSpacing(10)
+
+        # Top row: title + account/settings
+        top_row = QHBoxLayout()
+        top_row.setSpacing(8)
 
         # Left: title + subtitle
         left = QVBoxLayout()
@@ -293,8 +316,8 @@ class MainWindow(QMainWindow):
         subtitle.setObjectName("appSubtitle")
         left.addWidget(subtitle)
 
-        layout.addLayout(left)
-        layout.addStretch()
+        top_row.addLayout(left)
+        top_row.addStretch()
 
         # Right: status badge + buttons
         right = QHBoxLayout()
@@ -314,30 +337,19 @@ class MainWindow(QMainWindow):
         settings_btn.clicked.connect(self._open_settings)
         right.addWidget(settings_btn)
 
-        layout.addLayout(right)
-        self.main_layout.addWidget(card)
+        top_row.addLayout(right)
+        outer_layout.addLayout(top_row)
 
-    # ── Source mode selector ────────────────────────────────
-
-    def _build_source_selector(self):
-        card = QFrame()
-        card.setObjectName("optionsCard")
-        layout = QVBoxLayout(card)
-        layout.setContentsMargins(16, 12, 16, 12)
-        layout.setSpacing(8)
-
-        label = QLabel("选择来源")
-        label.setObjectName("sectionTitle")
-        layout.addWidget(label)
-
-        btn_row = QHBoxLayout()
-        btn_row.setSpacing(6)
+        # Bottom row: source mode tab buttons (replaces sidebar)
+        mode_row = QHBoxLayout()
+        mode_row.setSpacing(6)
 
         self.mode_buttons = []
         modes = [
-            ("在线链接", "粘贴 B站 / YouTube 视频链接，自动获取内容并生成笔记"),
-            ("本地字幕", "选择本地字幕文件(.srt/.txt/.vtt)"),
-            ("本地视频", "选择本地视频文件，自动转写并生成笔记"),
+            ("\U0001F517 在线链接", "粘贴 B站 / YouTube 视频链接，自动获取内容并生成笔记"),
+            ("\U0001F4F1 微信视频", "扫描微信文件目录里的本地视频，调用 ASR 并生成笔记"),
+            ("\U0001F4C4 本地字幕", "选择本地字幕文件(.srt/.txt/.vtt)"),
+            ("\U0001F3AC 本地视频", "选择本地视频文件，自动转写并生成笔记"),
         ]
         for i, (text, tooltip) in enumerate(modes):
             btn = QPushButton(text)
@@ -345,14 +357,14 @@ class MainWindow(QMainWindow):
             btn.setCheckable(True)
             btn.setToolTip(tooltip)
             btn.clicked.connect(lambda checked, idx=i: self._on_mode_changed(idx))
-            btn_row.addWidget(btn)
+            mode_row.addWidget(btn)
             self.mode_buttons.append(btn)
 
         self.mode_buttons[0].setChecked(True)
-        btn_row.addStretch()
-        layout.addLayout(btn_row)
+        mode_row.addStretch()
 
-        self.main_layout.addWidget(card)
+        outer_layout.addLayout(mode_row)
+        self.root_layout.addWidget(card)
 
     # ── Input area ──────────────────────────────────────────
 
@@ -426,6 +438,92 @@ class MainWindow(QMainWindow):
         self.online_cookie_hint_label.setText(self.ONLINE_COOKIE_HINT)
 
         layout.addWidget(self.bili_widget)
+
+        # ── WeChat local video scanner ──
+        self.wechat_widget = QWidget()
+        wechat_layout = QVBoxLayout(self.wechat_widget)
+        wechat_layout.setContentsMargins(0, 0, 0, 0)
+        wechat_layout.setSpacing(10)
+
+        wechat_header = QHBoxLayout()
+        wechat_title = QLabel("微信视频")
+        wechat_title.setObjectName("sectionTitle")
+        wechat_header.addWidget(wechat_title)
+        wechat_header.addStretch()
+
+        self.wechat_auto_check = QCheckBox("自动总结新视频")
+        self.wechat_auto_check.setChecked(self.settings.wechat_auto_summarize)
+        self.wechat_auto_check.toggled.connect(self._on_wechat_auto_changed)
+        wechat_header.addWidget(self.wechat_auto_check)
+
+        wechat_header.addWidget(QLabel("日期:"))
+        self.wechat_date_combo = QComboBox()
+        self.wechat_date_combo.addItems(["不限", "今天", "近3天", "近7天", "近30天"])
+        self._style_combo_box(self.wechat_date_combo)
+        wechat_header.addWidget(self.wechat_date_combo)
+
+        wechat_header.addWidget(QLabel("条数:"))
+        self.wechat_limit_input = QLineEdit()
+        self.wechat_limit_input.setFixedWidth(50)
+        self.wechat_limit_input.setMinimumHeight(28)
+        self.wechat_limit_input.setPlaceholderText("10")
+        self.wechat_limit_input.setText(str(self.settings.wechat_scan_limit))
+        self.wechat_limit_input.setToolTip("输入扫描视频条数，如 10、50、200")
+        wechat_header.addWidget(self.wechat_limit_input)
+
+        self.scan_wechat_btn = QPushButton("扫描视频")
+        self.scan_wechat_btn.setObjectName("quickButton")
+        self.scan_wechat_btn.clicked.connect(self._scan_wechat_videos)
+        wechat_header.addWidget(self.scan_wechat_btn)
+
+        settings_btn = QPushButton("设置目录")
+        settings_btn.setObjectName("quickButton")
+        settings_btn.clicked.connect(self._open_settings)
+        wechat_header.addWidget(settings_btn)
+        wechat_layout.addLayout(wechat_header)
+
+        self.wechat_path_label = QLabel("")
+        self.wechat_path_label.setObjectName("hintLabel")
+        self.wechat_path_label.setWordWrap(True)
+        wechat_layout.addWidget(self.wechat_path_label)
+
+        self.wechat_table = QTableWidget(0, 5)
+        self.wechat_table.setObjectName("wechatVideoTable")
+        self.wechat_table.setHorizontalHeaderLabels(
+            ["选择", "大小", "修改时间", "文件名", "路径"]
+        )
+        self.wechat_table.setSelectionBehavior(
+            QAbstractItemView.SelectionBehavior.SelectRows
+        )
+        self.wechat_table.setEditTriggers(
+            QAbstractItemView.EditTrigger.NoEditTriggers
+        )
+        self.wechat_table.verticalHeader().setVisible(False)
+        header = self.wechat_table.horizontalHeader()
+        header.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
+        header.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
+        header.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
+        header.setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
+        header.setSectionResizeMode(4, QHeaderView.ResizeMode.Stretch)
+        self.wechat_table.setMinimumHeight(220)
+        wechat_layout.addWidget(self.wechat_table)
+
+        wechat_actions = QHBoxLayout()
+        select_new_btn = QPushButton("选择新视频")
+        select_new_btn.setObjectName("quickButton")
+        select_new_btn.clicked.connect(self._select_new_wechat_videos)
+        wechat_actions.addWidget(select_new_btn)
+        clear_btn = QPushButton("取消选择")
+        clear_btn.setObjectName("quickButton")
+        clear_btn.clicked.connect(self._clear_wechat_selection)
+        wechat_actions.addWidget(clear_btn)
+        wechat_actions.addStretch()
+        self.wechat_count_label = QLabel("未扫描")
+        self.wechat_count_label.setObjectName("hintLabel")
+        wechat_actions.addWidget(self.wechat_count_label)
+        wechat_layout.addLayout(wechat_actions)
+
+        layout.addWidget(self.wechat_widget)
 
         # ── Subtitle file input ──
         self.subtitle_widget = QWidget()
@@ -609,8 +707,8 @@ class MainWindow(QMainWindow):
         self.log_box = QTextEdit()
         self.log_box.setObjectName("logBox")
         self.log_box.setReadOnly(True)
-        self.log_box.setMinimumHeight(120)
-        self.log_box.setMaximumHeight(200)
+        self.log_box.setMinimumHeight(100)
+        self.log_box.setMaximumHeight(150)
         layout.addWidget(self.log_box)
 
         self.main_layout.addWidget(card)
@@ -649,8 +747,230 @@ class MainWindow(QMainWindow):
 
     def _refresh_source_mode(self):
         self.bili_widget.setVisible(self._current_mode == self.MODE_BILI)
+        self.wechat_widget.setVisible(self._current_mode == self.MODE_WECHAT)
         self.subtitle_widget.setVisible(self._current_mode == self.MODE_SUBTITLE)
         self.video_widget.setVisible(self._current_mode == self.MODE_VIDEO)
+        if self._current_mode == self.MODE_WECHAT:
+            self._refresh_wechat_controls()
+
+    # ================================================================
+    #  WeChat video scanner
+    # ================================================================
+
+    def _refresh_wechat_controls(self):
+        wechat_dir = self.settings.get("wechat_files_dir", "")
+        if wechat_dir:
+            self.wechat_path_label.setText(f"当前目录：{wechat_dir}")
+        else:
+            self.wechat_path_label.setText(
+                "还没有设置微信文件目录。请先点击“设置目录”，选择微信保存视频所在的文件夹。"
+            )
+        self.wechat_auto_check.blockSignals(True)
+        self.wechat_auto_check.setChecked(self.settings.wechat_auto_summarize)
+        self.wechat_auto_check.blockSignals(False)
+
+    def _on_wechat_auto_changed(self, checked):
+        self.settings.wechat_auto_summarize = bool(checked)
+        self.settings.save()
+
+    def _get_wechat_scan_limit(self) -> int:
+        """Read and validate the scan limit from the editable input."""
+        raw = self.wechat_limit_input.text().strip()
+        try:
+            val = int(raw)
+            return max(1, min(val, 9999))
+        except ValueError:
+            return 10
+
+    def _get_wechat_date_cutoff(self) -> float:
+        """Return a UNIX timestamp cutoff based on the date filter combo."""
+        import time as _time
+        label = self.wechat_date_combo.currentText()
+        now = _time.time()
+        if label == "今天":
+            return now - 86400
+        if label == "近3天":
+            return now - 86400 * 3
+        if label == "近7天":
+            return now - 86400 * 7
+        if label == "近30天":
+            return now - 86400 * 30
+        return 0.0  # 不限
+
+    def _scan_wechat_videos(self):
+        self._refresh_wechat_controls()
+        wechat_dir = self.settings.get("wechat_files_dir", "")
+        if not wechat_dir:
+            self.wechat_table.setRowCount(0)
+            self.wechat_count_label.setText("请先设置微信文件目录")
+            return
+        if self._wechat_scan_worker and self._wechat_scan_worker.isRunning():
+            self.wechat_count_label.setText("正在扫描中，请稍候...")
+            self.append_log("扫描正在进行中，请等待完成后再点击。")
+            return
+
+        limit = self._get_wechat_scan_limit()
+        self.settings.wechat_scan_limit = limit
+        self.settings.save()
+
+        self.scan_wechat_btn.setEnabled(False)
+        self.wechat_count_label.setText("正在扫描...")
+        # Show busy progress bar during scan
+        self.progress_bar.setRange(0, 0)  # indeterminate / busy animation
+        self.progress_label.setText("正在扫描微信视频...")
+        self._wechat_scan_worker = WeChatScanWorker(wechat_dir, limit=limit)
+        self._wechat_scan_worker.scan_done.connect(self._on_wechat_scan_done)
+        self._wechat_scan_worker.progress.connect(self._on_wechat_scan_progress)
+        self._wechat_scan_worker.error.connect(self._on_wechat_scan_error)
+        self._wechat_scan_worker.finished.connect(self._on_wechat_scan_finished)
+        self._wechat_scan_worker.start()
+
+    def _on_wechat_scan_progress(self, found_count, current_path):
+        self.wechat_count_label.setText(f"正在扫描... 已发现 {found_count} 个视频")
+        self.progress_label.setText(f"正在扫描... 已发现 {found_count} 个视频")
+
+    def _on_wechat_scan_finished(self):
+        self.scan_wechat_btn.setEnabled(True)
+        # Restore progress bar to normal state
+        self.progress_bar.setRange(0, 1000)
+        self.progress_bar.setValue(0)
+        self.progress_label.setText("扫描完成")
+        if self._wechat_scan_worker:
+            self._wechat_scan_worker.deleteLater()
+            self._wechat_scan_worker = None
+
+    def _on_wechat_scan_error(self, message):
+        self.wechat_count_label.setText("扫描失败")
+        self.progress_label.setText("扫描失败")
+        QMessageBox.warning(self, "扫描失败", message)
+
+    def _on_wechat_scan_done(self, items):
+        # Apply date filter client-side
+        date_cutoff = self._get_wechat_date_cutoff()
+        if date_cutoff > 0:
+            items = [item for item in (items or []) if item.modified_ts >= date_cutoff]
+
+        self.wechat_videos = list(items or [])
+        processed = self.settings.get_wechat_processed_files()
+        self.wechat_table.setRowCount(len(self.wechat_videos))
+
+        auto_summarize = self.settings.wechat_auto_summarize
+        import time as _time
+        today_cutoff = _time.time() - 86400  # 24 hours ago
+
+        for row, item in enumerate(self.wechat_videos):
+            is_new = item.signature not in processed
+            check_item = QTableWidgetItem("新" if is_new else "")
+            check_item.setFlags(
+                Qt.ItemFlag.ItemIsEnabled
+                | Qt.ItemFlag.ItemIsSelectable
+                | Qt.ItemFlag.ItemIsUserCheckable
+            )
+            # Auto-check today's new videos when auto-summarize is enabled
+            auto_check = (
+                auto_summarize
+                and is_new
+                and item.modified_ts >= today_cutoff
+            )
+            check_item.setCheckState(
+                Qt.CheckState.Checked if auto_check else Qt.CheckState.Unchecked
+            )
+            check_item.setData(Qt.ItemDataRole.UserRole, item.signature)
+            check_item.setData(Qt.ItemDataRole.UserRole + 1, str(item.path))
+
+            # Truncate filename (e.g., abcdef123.mp4 -> abcdef12...mp4)
+            name_text = item.name
+            if len(name_text) > 15:
+                stem = Path(item.name).stem
+                ext = Path(item.name).suffix
+                if len(stem) > 8:
+                    name_text = f"{stem[:8]}...{ext}"
+
+            name_item = QTableWidgetItem(name_text)
+            name_item.setToolTip(item.name)
+
+            # Use only last two levels for path display
+            path_parts = list(item.path.parts)
+            display_path = "/".join(path_parts[-3:]) if len(path_parts) >= 3 else str(item.path)
+            path_item = QTableWidgetItem(display_path)
+            path_item.setToolTip(str(item.path))
+
+            self.wechat_table.setItem(row, 0, check_item)
+            self.wechat_table.setItem(row, 1, QTableWidgetItem(self._format_file_size(item.size)))
+            self.wechat_table.setItem(row, 2, QTableWidgetItem(self._format_timestamp(item.modified_ts)))
+            self.wechat_table.setItem(row, 3, name_item)
+            self.wechat_table.setItem(row, 4, path_item)
+
+        new_count = sum(1 for item in self.wechat_videos if item.signature not in processed)
+        today_new = sum(
+            1 for item in self.wechat_videos
+            if item.signature not in processed and item.modified_ts >= today_cutoff
+        )
+        self.wechat_count_label.setText(
+            f"共 {len(self.wechat_videos)} 个视频，{new_count} 个未处理"
+            + (f"，今天 {today_new} 个" if today_new else "")
+        )
+
+        # Auto-summarize: auto-start processing today's new videos
+        if (
+            auto_summarize
+            and today_new > 0
+            and not self.is_processing
+        ):
+            self.append_log(f"自动总结：发现 {today_new} 个今天的新视频，开始处理...")
+            QTimer.singleShot(250, self._start_selected_wechat_videos)
+
+    def _select_new_wechat_videos(self):
+        processed = self.settings.get_wechat_processed_files()
+        for row, item in enumerate(self.wechat_videos):
+            check_item = self.wechat_table.item(row, 0)
+            if check_item:
+                check_item.setCheckState(
+                    Qt.CheckState.Checked
+                    if item.signature not in processed
+                    else Qt.CheckState.Unchecked
+                )
+
+    def _clear_wechat_selection(self):
+        for row in range(self.wechat_table.rowCount()):
+            item = self.wechat_table.item(row, 0)
+            if item:
+                item.setCheckState(Qt.CheckState.Unchecked)
+
+    def _selected_wechat_video_paths(self):
+        paths = []
+        signatures = set()
+        for row in range(self.wechat_table.rowCount()):
+            check_item = self.wechat_table.item(row, 0)
+            if not check_item or check_item.checkState() != Qt.CheckState.Checked:
+                continue
+            path = check_item.data(Qt.ItemDataRole.UserRole + 1)
+            signature = check_item.data(Qt.ItemDataRole.UserRole)
+            if path:
+                paths.append(Path(path))
+            if signature:
+                signatures.add(str(signature))
+        return paths, signatures
+
+    def _start_selected_wechat_videos(self):
+        if self._current_mode != self.MODE_WECHAT:
+            return
+        self._on_start()
+
+    @staticmethod
+    def _format_file_size(size):
+        size = float(size or 0)
+        for unit in ("B", "KB", "MB", "GB"):
+            if size < 1024 or unit == "GB":
+                return f"{size:.1f} {unit}" if unit != "B" else f"{int(size)} B"
+            size /= 1024
+
+    @staticmethod
+    def _format_timestamp(ts):
+        try:
+            return time.strftime("%Y-%m-%d %H:%M", time.localtime(float(ts)))
+        except Exception:
+            return ""
 
     # ================================================================
     #  Runtime labels
@@ -787,6 +1107,7 @@ class MainWindow(QMainWindow):
         self.controller.screenshotter = self.screenshotter
         self.controller.transcript_service = self.controller._create_transcript_service()
         self.image_notes_check.setChecked(self.settings.enable_image_notes)
+        self._refresh_wechat_controls()
         self._apply_theme(self.settings.get("ui_theme", "normal"))
         self._refresh_runtime_labels()
         self.append_log("设置已更新")
@@ -961,6 +1282,7 @@ class MainWindow(QMainWindow):
         self._cleanup_worker()
 
         enable_images = self.image_notes_check.isChecked()
+        self._active_wechat_signatures = set()
 
         if self._current_mode == self.MODE_BILI:
             url = self.url_entry.text().strip()
@@ -992,6 +1314,19 @@ class MainWindow(QMainWindow):
                     scope=scope,
                     enable_images=enable_images,
                 )
+
+        elif self._current_mode == self.MODE_WECHAT:
+            paths, signatures = self._selected_wechat_video_paths()
+            if not paths:
+                QMessageBox.warning(self, "提示", "请先扫描并勾选微信视频文件")
+                return
+            self._active_wechat_signatures = set(signatures)
+            self._worker = ProcessingWorker(
+                self.controller,
+                "video_files",
+                video_files=paths,
+                enable_images=enable_images,
+            )
 
         elif self._current_mode == self.MODE_SUBTITLE:
             if not self.subtitle_files:
@@ -1038,6 +1373,7 @@ class MainWindow(QMainWindow):
         self.stop_btn.setEnabled(False)
         self.progress_bar.setValue(0)
         self.progress_label.setText("已停止")
+        self._active_wechat_signatures = set()
         if self._stop_requested:
             self.append_log("任务已强制停止")
             self._stop_requested = False
@@ -1050,6 +1386,7 @@ class MainWindow(QMainWindow):
         self.stop_btn.setEnabled(False)
         self.progress_bar.setValue(0)
         self.progress_label.setText("已停止")
+        self._active_wechat_signatures = set()
         self._refresh_runtime_labels()
         if self._stop_requested:
             self.append_log("任务已强制停止")
@@ -1076,6 +1413,10 @@ class MainWindow(QMainWindow):
         self.progress_label.setText("处理完成")
         self.last_output_files = outputs
         self._refresh_runtime_labels()
+        if self._active_wechat_signatures and outputs:
+            self.settings.mark_wechat_processed(self._active_wechat_signatures)
+            self.settings.save()
+            self._active_wechat_signatures = set()
 
         # Show completion message
         count = len(outputs)
@@ -1110,6 +1451,7 @@ class MainWindow(QMainWindow):
         self.start_btn.setText("开始处理")
         self.stop_btn.setEnabled(False)
         self.progress_label.setText("处理出错")
+        self._active_wechat_signatures = set()
         self.append_log(f"错误: {error_msg}")
         QMessageBox.critical(self, "处理出错", error_msg)
 

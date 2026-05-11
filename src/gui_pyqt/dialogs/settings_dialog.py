@@ -19,6 +19,8 @@ from PyQt6.QtWidgets import (
     QCheckBox,
     QFileDialog,
     QButtonGroup,
+    QScrollArea,
+    QFrame,
 )
 from PyQt6.QtCore import Qt, pyqtSignal
 from PyQt6.QtGui import QFont
@@ -68,17 +70,17 @@ class SettingsDialog(QDialog):
 
         self.setWindowTitle("设置")
         self.setModal(True)
-        self.setMinimumSize(640, 560)
-        self.resize(680, 620)
+        self.setMinimumSize(640, 640)
+        self.resize(700, 720)
 
         self._setup_ui()
         self._load_settings()
 
     def _style_combo_box(self, combo):
         """Use a stable popup font and explicit SVG arrow."""
-        popup_font = QFont("Microsoft YaHei UI", 10)
-        if popup_font.pointSize() <= 0:
-            popup_font.setPointSize(10)
+        popup_font = QFont()
+        popup_font.setFamily("Microsoft YaHei UI")
+        popup_font.setPointSize(10)
 
         combo.setFont(popup_font)
         if combo.view():
@@ -344,7 +346,24 @@ class SettingsDialog(QDialog):
         sub_row.addWidget(sub_browse)
         form.addRow("字幕目录", sub_row)
 
+        wechat_row = QHBoxLayout()
+        self.wechat_dir_entry = QLineEdit()
+        self.wechat_dir_entry.setMinimumHeight(32)
+        wechat_row.addWidget(self.wechat_dir_entry)
+        wechat_browse = QPushButton("浏览")
+        wechat_browse.setObjectName("secondaryButton")
+        wechat_browse.setMinimumWidth(80)
+        wechat_browse.clicked.connect(self._browse_wechat_dir)
+        wechat_row.addWidget(wechat_browse)
+        form.addRow("微信文件目录", wechat_row)
+
         layout.addLayout(form)
+
+        self.wechat_auto_check = QCheckBox("自动总结微信新视频")
+        self.wechat_auto_check.setToolTip(
+            "开启后，主界面扫描到未处理过的新微信视频时会自动开始 ASR 和笔记生成。"
+        )
+        layout.addWidget(self.wechat_auto_check)
 
         path_hint = QLabel("图片目录会自动跟随笔记输出目录，无需单独设置。")
         path_hint.setObjectName("hintLabel")
@@ -426,6 +445,11 @@ class SettingsDialog(QDialog):
     # ── Advanced Tab ────────────────────────────────────────
 
     def _create_advanced_tab(self):
+        # Wrap in scroll area to prevent overflow on small screens
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+
         widget = QWidget()
         layout = QVBoxLayout(widget)
         layout.setContentsMargins(12, 12, 12, 12)
@@ -524,11 +548,8 @@ class SettingsDialog(QDialog):
         layout.addWidget(self.enable_timestamps_check)
 
         layout.addStretch()
-        return widget
-
-    # ================================================================
-    #  Load / Save
-    # ================================================================
+        scroll.setWidget(widget)
+        return scroll
 
     def _load_settings(self):
         # API tab
@@ -562,6 +583,11 @@ class SettingsDialog(QDialog):
         # Path tab
         self.output_dir_entry.setText(str(self.settings.output_dir))
         self.subtitles_dir_entry.setText(str(self.settings.subtitles_dir))
+        wechat_dir = self.settings.get("wechat_files_dir", "")
+        self.wechat_dir_entry.setText(str(wechat_dir or ""))
+        self.wechat_auto_check.setChecked(
+            self.settings.get("wechat_auto_summarize", False)
+        )
 
         # Download auth tab
         self._cookie_site_values = self._normalized_site_cookie_values(
@@ -755,6 +781,16 @@ class SettingsDialog(QDialog):
         if path:
             self.subtitles_dir_entry.setText(path)
 
+    def _browse_wechat_dir(self):
+        start_dir = self.settings.get("wechat_files_dir", "") or str(
+            Path.home() / "Documents"
+        )
+        path = QFileDialog.getExistingDirectory(
+            self, "选择微信文件目录", str(start_dir)
+        )
+        if path:
+            self.wechat_dir_entry.setText(path)
+
     def _test_api_connection(self):
         from src.summarizer.ai_summarizer import AISummarizer
         from src.gui_pyqt.workers import APITestWorker
@@ -864,6 +900,8 @@ class SettingsDialog(QDialog):
         # Paths
         self.settings.set_output_dir(self.output_dir_entry.text().strip())
         self.settings.set_subtitles_dir(self.subtitles_dir_entry.text().strip())
+        self.settings.set_wechat_files_dir(self.wechat_dir_entry.text().strip())
+        self.settings.wechat_auto_summarize = self.wechat_auto_check.isChecked()
 
         # Download auth
         self._store_current_cookie_site()

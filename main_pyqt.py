@@ -72,15 +72,18 @@ def main():
     _setup_exception_hooks()
 
     from PyQt6.QtWidgets import QApplication, QMessageBox
-    from PyQt6.QtGui import QFont
+    from PyQt6.QtGui import QFont, QIcon
 
     try:
         app = QApplication(sys.argv)
+        icon_path = project_root / "assets" / "app_icon.ico"
+        if icon_path.exists():
+            app.setWindowIcon(QIcon(str(icon_path)))
 
         # Set default font for better readability
-        default_font = QFont("Microsoft YaHei UI", 10)
-        if default_font.pointSize() <= 0:
-            default_font.setPointSize(10)
+        default_font = QFont()
+        default_font.setFamily("Microsoft YaHei UI")
+        default_font.setPointSize(10)
         app.setFont(default_font)
 
         # Apply QSS theme at application level

@@ -480,6 +480,17 @@ class VideoProcessController(QObject):
     # ------------------------------------------------------------------
 
     def _write_summary(self, title: str, summary_text: str) -> dict:
+        # 尝试从 AI 返回的 Markdown 中提取真实标题（H1）
+        h1_match = re.search(r"^#\s+(.+)$", summary_text, re.MULTILINE)
+        if h1_match:
+            ai_title = h1_match.group(1).strip()
+            # 清理标题中的大部分 Emoji 和非法路径字符
+            ai_title_clean = re.sub(r'[\\/:*?"<>|\x00-\x1F]|[\U00010000-\U0010ffff]', "", ai_title).strip()
+            # 如果原始标题太像随机代码（例如微信缓存：a1b2c3d4）或是无标题，则借用 AI 标题
+            if title == "untitled" or bool(re.match(r"^[a-zA-Z0-9_\-\.]{5,32}$", title)):
+                if ai_title_clean:
+                    title = ai_title_clean
+
         stamp = time.strftime("%Y%m%d_%H%M%S")
         filename = f"{self._sanitize(title)}_summary_{stamp}.md"
         out_file = self.settings.output_dir / filename

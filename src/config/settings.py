@@ -3,6 +3,8 @@ Configuration management module.
 Handles application settings with GUI-configurable API key and model.
 """
 
+from __future__ import annotations
+
 import os
 import json
 from pathlib import Path
@@ -110,6 +112,10 @@ class Settings:
             "audio_output_dir": str(self.audio_dir),
             "subtitles_dir": str(self.subtitles_dir),
             "images_dir": str(self.images_dir),
+            "wechat_files_dir": "",
+            "wechat_auto_summarize": False,
+            "wechat_scan_limit": 10,  # 微信视频扫描的数量限制
+            "wechat_processed_files": [],
             "auto_clean_audio": False,  # 完成后是否自动删除音频
             "ffmpeg_path": "",  # ffmpeg路径，空则用项目根目录或系统PATH
             "enable_image_notes": False,  # 是否开启图文笔记
@@ -356,6 +362,42 @@ class Settings:
         self.subtitles_dir = Path(path)
         self._config["subtitles_dir"] = str(path)
         self.subtitles_dir.mkdir(parents=True, exist_ok=True)
+
+    @property
+    def wechat_files_dir(self) -> Path | None:
+        value = str(self._config.get("wechat_files_dir", "") or "").strip()
+        return Path(value) if value else None
+
+    def set_wechat_files_dir(self, path: str):
+        """Set the user-selected folder that contains local WeChat videos."""
+        self._config["wechat_files_dir"] = str(path or "").strip()
+
+    @property
+    def wechat_auto_summarize(self) -> bool:
+        return bool(self._config.get("wechat_auto_summarize", False))
+
+    @wechat_auto_summarize.setter
+    def wechat_auto_summarize(self, value: bool):
+        self._config["wechat_auto_summarize"] = bool(value)
+
+    @property
+    def wechat_scan_limit(self) -> int:
+        return int(self._config.get("wechat_scan_limit", 100))
+
+    @wechat_scan_limit.setter
+    def wechat_scan_limit(self, value: int):
+        self._config["wechat_scan_limit"] = int(value)
+
+    def get_wechat_processed_files(self) -> set[str]:
+        values = self._config.get("wechat_processed_files", [])
+        if not isinstance(values, list):
+            return set()
+        return {str(value) for value in values if value}
+
+    def mark_wechat_processed(self, signatures):
+        processed = self.get_wechat_processed_files()
+        processed.update(str(signature) for signature in signatures if signature)
+        self._config["wechat_processed_files"] = sorted(processed)[-3000:]
 
     def set_images_dir(self, path: str):
         """Set custom images directory for screenshot assets."""

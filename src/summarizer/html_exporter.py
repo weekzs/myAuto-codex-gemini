@@ -443,7 +443,7 @@ _NOTE_CSS = """
       margin: 0;
       background: var(--bg);
       color: var(--text);
-      font: 16px/1.75 "Microsoft YaHei UI", "Segoe UI", Arial, sans-serif;
+      font: 16px/1.85 "Microsoft YaHei UI", "PingFang SC", "Segoe UI", Arial, sans-serif;
       transition: background-color 160ms ease, color 160ms ease;
     }
     .read-progress {
@@ -584,7 +584,7 @@ _NOTE_CSS = """
       line-height: 1.5;
     }
     .note-content {
-      padding: 30px 38px 40px;
+      padding: 34px 42px 44px;
     }
     .toolbar {
       position: sticky;
@@ -656,18 +656,19 @@ _NOTE_CSS = """
       font-size: 13px;
       margin: 0;
     }
-    .note-content h2, .note-content h3, .note-content h4 {
-      line-height: 1.38;
+    .note-content h2, .note-content h3, .note-content h4, .note-content h5 {
+      line-height: 1.42;
       letter-spacing: 0;
       scroll-margin-top: 24px;
     }
     .note-content h2 {
-      margin: 0 0 16px;
-      font-size: 1.42rem;
+      margin: 32px 0 16px;
+      font-size: 1.45rem;
       display: flex;
       align-items: center;
       gap: 10px;
     }
+    .note-content h2:first-child { margin-top: 0; }
     .note-content h2::before {
       content: "";
       width: 5px;
@@ -677,23 +678,30 @@ _NOTE_CSS = """
       flex: 0 0 auto;
     }
     .note-content h3 {
-      margin: 22px 0 10px;
-      font-size: 1.12rem;
-      padding: 12px 14px;
+      margin: 26px 0 12px;
+      font-size: 1.14rem;
+      padding: 12px 16px;
       border: 1px solid var(--border);
       border-left: 4px solid var(--green);
       border-radius: 8px;
       background: var(--paper-soft);
     }
     .note-content h4 {
-      margin: 18px 0 8px;
-      font-size: 1rem;
+      margin: 22px 0 10px;
+      font-size: 1.02rem;
       color: var(--muted);
+      font-weight: 600;
+    }
+    .note-content h5 {
+      margin: 16px 0 8px;
+      font-size: 0.95rem;
+      color: var(--muted);
+      font-weight: 600;
     }
     .note-section {
       border-top: 1px solid var(--border);
-      padding-top: 24px;
-      margin-top: 26px;
+      padding-top: 28px;
+      margin-top: 32px;
     }
     .note-section:first-child {
       border-top: 0;
@@ -702,13 +710,13 @@ _NOTE_CSS = """
     }
     .section-core h2::before { background: var(--green); }
     .section-summary h2::before { background: var(--amber); }
-    p { margin: 0.78em 0; }
+    p { margin: 1.15em 0; line-height: 1.9; }
     a { color: var(--accent); }
     ul, ol {
-      padding-left: 1.35em;
-      margin: 0.72em 0 1em;
+      padding-left: 1.6em;
+      margin: 1.15em 0 1.3em;
     }
-    li { margin: 0.38em 0; }
+    li { margin: 0.55em 0; line-height: 1.85; }
     li > strong:first-child {
       color: var(--text);
     }
@@ -747,15 +755,17 @@ _NOTE_CSS = """
       border-left: 4px solid var(--accent);
       border-radius: 8px;
       background: var(--paper-soft);
-      margin: 14px 0;
-      padding: 12px 14px;
+      margin: 16px 0;
+      padding: 14px 16px;
     }
     .field-callout > strong:first-child {
       display: block;
-      margin-bottom: 4px;
+      margin-bottom: 6px;
+      font-size: 0.95em;
     }
     .field-callout p {
       margin: 0;
+      line-height: 1.8;
     }
     .callout-goal { border-left-color: var(--green); background: var(--green-soft); }
     .callout-steps { border-left-color: var(--accent); background: var(--accent-soft); }
@@ -763,28 +773,34 @@ _NOTE_CSS = """
     .callout-question { border-left-color: var(--rose); background: var(--rose-soft); }
     .callout-insight { border-left-color: var(--green); background: var(--green-soft); }
     blockquote {
-      margin: 1em 0;
-      padding: 0.75em 1em;
+      margin: 1.2em 0;
+      padding: 0.85em 1.1em;
       border-left: 4px solid var(--accent);
       background: var(--accent-soft);
       color: var(--text);
       border-radius: 0 8px 8px 0;
+      font-size: 0.97em;
     }
+    blockquote p { margin: 0.5em 0; }
+    blockquote p:first-child { margin-top: 0; }
+    blockquote p:last-child { margin-bottom: 0; }
     .table-wrap {
       overflow-x: auto;
-      margin: 1em 0;
+      margin: 1.2em 0;
       border: 1px solid var(--border);
       border-radius: 8px;
     }
     table {
       width: 100%;
       border-collapse: collapse;
+      font-size: 0.95em;
     }
     th, td {
       border-bottom: 1px solid var(--border);
       border-right: 1px solid var(--border);
-      padding: 9px 11px;
+      padding: 10px 13px;
       vertical-align: top;
+      line-height: 1.7;
     }
     tr:last-child td { border-bottom: 0; }
     th:last-child, td:last-child { border-right: 0; }
@@ -793,9 +809,10 @@ _NOTE_CSS = """
       background: var(--paper-soft);
       border: 1px solid var(--border);
       border-radius: 4px;
-      padding: 0.1em 0.35em;
-      font-family: Consolas, "Cascadia Mono", monospace;
-      font-size: 0.92em;
+      padding: 0.15em 0.4em;
+      font-family: Consolas, "Cascadia Mono", "Fira Code", monospace;
+      font-size: 0.9em;
+      word-break: break-word;
     }
     pre {
       position: relative;
@@ -803,15 +820,18 @@ _NOTE_CSS = """
       background: var(--code-bg);
       color: var(--code-text);
       border: 1px solid var(--border);
-      border-radius: 8px;
-      padding: 18px 16px;
-      margin: 1em 0;
+      border-radius: 10px;
+      padding: 20px 18px;
+      margin: 1.2em 0;
+      line-height: 1.7;
+      font-size: 0.92em;
     }
     pre code {
       background: transparent;
       border: 0;
       color: inherit;
       padding: 0;
+      word-break: normal;
     }
     .copy-code {
       position: absolute;
@@ -895,10 +915,23 @@ _NOTE_CSS = """
       .note-content {
         padding: 22px 16px 30px;
       }
+      .note-content h3 {
+        padding: 10px 12px;
+      }
       .note-visual {
         padding: 18px 16px;
       }
       .actions { grid-template-columns: 1fr 1fr; }
+      pre {
+        padding: 14px 12px;
+        font-size: 0.88em;
+      }
+      .field-callout {
+        padding: 12px 12px;
+      }
+      .table-wrap {
+        font-size: 0.93em;
+      }
     }
     @media print {
       body { background: #fff; }
