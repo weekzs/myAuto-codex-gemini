@@ -486,7 +486,7 @@ class VideoProcessController(QObject):
             ai_title = h1_match.group(1).strip()
             # 清理标题中的大部分 Emoji 和非法路径字符
             ai_title_clean = re.sub(r'[\\/:*?"<>|\x00-\x1F]|[\U00010000-\U0010ffff]', "", ai_title).strip()
-            # 如果原始标题太像随机代码（例如微信缓存：a1b2c3d4）或是无标题，则借用 AI 标题
+            # 如果原始标题太像随机代码（例如本地缓存：a1b2c3d4）或是无标题，则借用 AI 标题
             if title == "untitled" or bool(re.match(r"^[a-zA-Z0-9_\-\.]{5,32}$", title)):
                 if ai_title_clean:
                     title = ai_title_clean

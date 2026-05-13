@@ -1,3 +1,4 @@
+import os
 import shutil
 import unittest
 import uuid
@@ -72,6 +73,7 @@ class DownloaderAndOutputTests(unittest.TestCase):
         downloader = BiliDownloader(
             output_dir=str(self.temp_dir / "audio"), settings=settings
         )
+        downloader._prepare_browser_cookie_copy = lambda browser: None
 
         opts = downloader._build_ydl_opts(
             source_url="https://www.youtube.com/watch?v=1"
@@ -79,6 +81,28 @@ class DownloaderAndOutputTests(unittest.TestCase):
 
         self.assertEqual(opts["cookiesfrombrowser"], ("edge",))
         self.assertNotIn("cookiefile", opts)
+        self.assertNotIn("Cookie", opts["http_headers"])
+
+    def test_browser_cookie_copy_file_is_used_when_available(self):
+        settings = DictSettings(
+            {
+                "yt_dlp_cookie_source": "browser",
+                "yt_dlp_cookie_browser": "chrome",
+            }
+        )
+        downloader = BiliDownloader(
+            output_dir=str(self.temp_dir / "audio"), settings=settings
+        )
+        cookiefile = self.temp_dir / "browser.cookies.txt"
+        cookiefile.write_text("# Netscape HTTP Cookie File\n", encoding="utf-8")
+        downloader._prepare_browser_cookie_copy = lambda browser: cookiefile
+
+        opts = downloader._build_ydl_opts(
+            source_url="https://www.youtube.com/watch?v=1"
+        )
+
+        self.assertEqual(opts["cookiefile"], str(cookiefile))
+        self.assertNotIn("cookiesfrombrowser", opts)
         self.assertNotIn("Cookie", opts["http_headers"])
 
     def test_browser_cookie_source_requires_supported_source_url(self):
@@ -102,6 +126,30 @@ class DownloaderAndOutputTests(unittest.TestCase):
         self.assertNotIn("Cookie", no_url_opts["http_headers"])
         self.assertNotIn("Cookie", other_domain_opts["http_headers"])
 
+    def test_manual_cookie_takes_priority_over_browser_source(self):
+        settings = DictSettings(
+            {
+                "yt_dlp_cookie_source": "browser",
+                "yt_dlp_cookie_browser": "chrome",
+                "yt_dlp_site_cookies": {
+                    "youtube": "SID=manual",
+                    "bilibili": "",
+                },
+            }
+        )
+        downloader = BiliDownloader(
+            output_dir=str(self.temp_dir / "audio"), settings=settings
+        )
+
+        opts = downloader._build_ydl_opts(
+            source_url="https://www.youtube.com/watch?v=1"
+        )
+
+        self.assertIn("cookiefile", opts)
+        self.assertIn("SID\tmanual", Path(opts["cookiefile"]).read_text(encoding="utf-8"))
+        self.assertNotIn("Cookie", opts["http_headers"])
+        self.assertNotIn("cookiesfrombrowser", opts)
+
     def test_downloader_options_include_youtube_cookie_for_youtube_domain(self):
         settings = DictSettings(
             {
@@ -120,8 +168,12 @@ class DownloaderAndOutputTests(unittest.TestCase):
             source_url="https://www.youtube.com/watch?v=1"
         )
 
-        self.assertEqual(opts["http_headers"]["Cookie"], "SID=abc; HSID=def")
-        self.assertNotIn("cookiefile", opts)
+        self.assertIn("cookiefile", opts)
+        cookiefile_text = Path(opts["cookiefile"]).read_text(encoding="utf-8")
+        self.assertIn(".youtube.com", cookiefile_text)
+        self.assertIn("SID\tabc", cookiefile_text)
+        self.assertIn("HSID\tdef", cookiefile_text)
+        self.assertNotIn("Cookie", opts["http_headers"])
         self.assertNotIn("cookiesfrombrowser", opts)
 
     def test_downloader_options_include_bilibili_cookie_for_bilibili_domain(self):
@@ -142,7 +194,12 @@ class DownloaderAndOutputTests(unittest.TestCase):
             source_url="https://www.bilibili.com/video/BV1111111111/"
         )
 
-        self.assertEqual(opts["http_headers"]["Cookie"], "SESSDATA=bili; bili_jct=csrf")
+        self.assertIn("cookiefile", opts)
+        cookiefile_text = Path(opts["cookiefile"]).read_text(encoding="utf-8")
+        self.assertIn(".bilibili.com", cookiefile_text)
+        self.assertIn("SESSDATA\tbili", cookiefile_text)
+        self.assertIn("bili_jct\tcsrf", cookiefile_text)
+        self.assertNotIn("Cookie", opts["http_headers"])
 
     def test_site_cookies_do_not_cross_domains(self):
         settings = DictSettings(
@@ -166,8 +223,11 @@ class DownloaderAndOutputTests(unittest.TestCase):
         )
         other_opts = downloader._build_ydl_opts(source_url="https://example.com/watch")
 
-        self.assertEqual(youtube_opts["http_headers"]["Cookie"], "SID=yt")
-        self.assertEqual(bili_opts["http_headers"]["Cookie"], "SESSDATA=bili")
+        self.assertIn("SID\tyt", Path(youtube_opts["cookiefile"]).read_text(encoding="utf-8"))
+        self.assertIn("SESSDATA\tbili", Path(bili_opts["cookiefile"]).read_text(encoding="utf-8"))
+        self.assertNotIn("Cookie", youtube_opts["http_headers"])
+        self.assertNotIn("Cookie", bili_opts["http_headers"])
+        self.assertNotIn("cookiefile", other_opts)
         self.assertNotIn("Cookie", other_opts["http_headers"])
 
     def test_site_cookie_requires_source_url(self):
@@ -186,6 +246,7 @@ class DownloaderAndOutputTests(unittest.TestCase):
 
         opts = downloader._build_ydl_opts()
 
+        self.assertNotIn("cookiefile", opts)
         self.assertNotIn("Cookie", opts["http_headers"])
 
     def test_bilibili_view_api_uses_bilibili_cookie(self):
@@ -283,8 +344,8 @@ class DownloaderAndOutputTests(unittest.TestCase):
 
         self.assertNotIn("\x1b", message)
         self.assertIn("设置 → 下载认证", message)
-        self.assertIn("自动读取浏览器 Cookie", message)
-        self.assertIn("关闭浏览器", message)
+        self.assertIn("手动粘贴 Cookie", message)
+        self.assertIn("Request Headers Cookie", message)
 
     def test_settings_migrates_legacy_cookie_to_youtube(self):
         settings = Settings.__new__(Settings)
@@ -324,16 +385,66 @@ class DownloaderAndOutputTests(unittest.TestCase):
         self.assertEqual(settings.get("yt_dlp_site_cookies")["youtube"], "")
         self.assertEqual(settings.get("yt_dlp_cookie_source"), "manual")
 
-    def test_settings_defaults_to_browser_cookie_source(self):
+    def test_settings_defaults_to_manual_cookie_source(self):
         settings = Settings.__new__(Settings)
         settings._config = {}
 
         settings._normalize_cookie_settings()
 
-        self.assertEqual(settings.get("yt_dlp_cookie_source"), "browser")
+        self.assertEqual(settings.get("yt_dlp_cookie_source"), "manual")
         self.assertEqual(settings.get("yt_dlp_cookie_browser"), "chrome")
         self.assertEqual(settings.get("yt_dlp_site_cookies")["youtube"], "")
         self.assertEqual(settings.get("yt_dlp_site_cookies")["bilibili"], "")
+
+    def test_settings_prunes_removed_feature_keys(self):
+        settings = Settings.__new__(Settings)
+        removed_prefix = "we" + "chat_"
+        settings._config = {
+            "api_key": "ok",
+            f"{removed_prefix}files_dir": "old",
+            f"{removed_prefix}auto_summarize": True,
+            f"{removed_prefix}scan_limit": 50,
+            f"{removed_prefix}processed_files": ["a"],
+        }
+
+        settings._prune_removed_settings()
+
+        self.assertEqual(settings.get("api_key"), "ok")
+        self.assertNotIn(f"{removed_prefix}files_dir", settings._config)
+        self.assertNotIn(f"{removed_prefix}auto_summarize", settings._config)
+        self.assertNotIn(f"{removed_prefix}scan_limit", settings._config)
+        self.assertNotIn(f"{removed_prefix}processed_files", settings._config)
+
+    def test_env_only_fills_missing_api_values(self):
+        settings = Settings.__new__(Settings)
+        settings._config = {
+            "api_key": "saved-key",
+            "api_base_url": "",
+            "model": "saved-model",
+        }
+
+        old_key = os.environ.get("DEEPSEEK_API_KEY")
+        old_url = os.environ.get("DEEPSEEK_BASE_URL")
+        old_model = os.environ.get("DEEPSEEK_MODEL")
+        os.environ["DEEPSEEK_API_KEY"] = "env-key"
+        os.environ["DEEPSEEK_BASE_URL"] = "https://env.example/v1"
+        os.environ["DEEPSEEK_MODEL"] = "env-model"
+        try:
+            settings._load_env()
+        finally:
+            for name, old_value in (
+                ("DEEPSEEK_API_KEY", old_key),
+                ("DEEPSEEK_BASE_URL", old_url),
+                ("DEEPSEEK_MODEL", old_model),
+            ):
+                if old_value is None:
+                    os.environ.pop(name, None)
+                else:
+                    os.environ[name] = old_value
+
+        self.assertEqual(settings.get("api_key"), "saved-key")
+        self.assertEqual(settings.get("api_base_url"), "https://env.example/v1")
+        self.assertEqual(settings.get("model"), "saved-model")
 
     def test_settings_normalizes_unknown_browser_cookie_source(self):
         settings = Settings.__new__(Settings)

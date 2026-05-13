@@ -249,20 +249,6 @@ QPushButton#sourceNavButton:checked {
 
 /* ── Table ──────────────────────────────────────────────── */
 
-QTableWidget#wechatVideoTable {
-    background-color: #ffffff;
-    border: 1px solid #dbe2ea;
-    border-bottom: 2px solid #c8d3e0;
-    border-radius: 10px;
-    gridline-color: #eef2f7;
-    selection-background-color: #e8f1ff;
-    selection-color: #1d4ed8;
-}
-
-QTableWidget#wechatVideoTable::item {
-    padding: 7px;
-}
-
 QHeaderView::section {
     background-color: #f8fafc;
     color: #475467;

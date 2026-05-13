@@ -7,8 +7,6 @@ from PyQt6.QtCore import QThread, pyqtSignal
 from pathlib import Path
 from typing import List
 
-from src.wechat.video_scanner import scan_wechat_videos
-
 
 class ProcessingWorker(QThread):
     """
@@ -95,27 +93,3 @@ class APITestWorker(QThread):
             self.success.emit(False)
         finally:
             self.test_done.emit()
-
-
-class WeChatScanWorker(QThread):
-    """Scan a configured WeChat folder without blocking the UI."""
-
-    scan_done = pyqtSignal(list)
-    progress = pyqtSignal(int, str)  # (found_count, current_path)
-    error = pyqtSignal(str)
-
-    def __init__(self, root_dir: str, limit: int = 500):
-        super().__init__()
-        self.root_dir = root_dir
-        self.limit = limit
-
-    def run(self):
-        try:
-            results = scan_wechat_videos(
-                self.root_dir,
-                self.limit,
-                progress_callback=lambda count, path: self.progress.emit(count, path),
-            )
-            self.scan_done.emit(results)
-        except Exception as exc:
-            self.error.emit(str(exc))

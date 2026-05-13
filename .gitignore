@@ -59,7 +59,7 @@ Thumbs.db
 nul
 
 # Config (keep .env.example, ignore actual .env with secrets)
-.env  # 包含 API 密钥，必须忽略
+.env
 .env.local
 config.json
 

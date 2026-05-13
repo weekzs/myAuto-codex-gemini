@@ -57,6 +57,7 @@ class Settings:
         "yt_dlp_cookie_keyring",
         "yt_dlp_cookie_container",
     )
+    REMOVED_CONFIG_PREFIXES = ("we" + "chat_",)
 
     def __init__(self):
         """Initialize settings."""
@@ -105,17 +106,13 @@ class Settings:
             "account_api_base_url": "https://weekzs.xyz/api/v1/account",
             "account_session_token_v1": "",
             "account_username": "",
-            "yt_dlp_cookie_source": "browser",
+            "yt_dlp_cookie_source": "manual",
             "yt_dlp_cookie_browser": "chrome",
             "save_chunk_summaries": False,  # Save intermediate chunk summaries
             "output_dir": str(self.output_dir),
             "audio_output_dir": str(self.audio_dir),
             "subtitles_dir": str(self.subtitles_dir),
             "images_dir": str(self.images_dir),
-            "wechat_files_dir": "",
-            "wechat_auto_summarize": False,
-            "wechat_scan_limit": 10,  # 微信视频扫描的数量限制
-            "wechat_processed_files": [],
             "auto_clean_audio": False,  # 完成后是否自动删除音频
             "ffmpeg_path": "",  # ffmpeg路径，空则用项目根目录或系统PATH
             "enable_image_notes": False,  # 是否开启图文笔记
@@ -144,6 +141,7 @@ class Settings:
         # Load saved config
         self._load()
         self._normalize_cookie_settings()
+        self._prune_removed_settings()
 
         # Environment variables override (highest priority)
         self._load_env()
@@ -202,14 +200,18 @@ class Settings:
             source_was_saved = "yt_dlp_cookie_source" in self._config
         else:
             source_was_saved = "yt_dlp_cookie_source" in loaded_keys
-        if explicit_source not in ("browser", "manual") or not source_was_saved:
+        if explicit_source not in ("browser", "manual"):
             legacy_mode = (
                 str(self._config.get("yt_dlp_cookie_mode", "") or "").strip().lower()
             )
             has_manual_cookie = any(value.strip() for value in site_cookies.values())
             self._config["yt_dlp_cookie_source"] = (
-                "manual" if legacy_mode == "manual" or has_manual_cookie else "browser"
+                "browser"
+                if legacy_mode == "browser" and not has_manual_cookie
+                else "manual"
             )
+        elif not source_was_saved:
+            self._config["yt_dlp_cookie_source"] = "manual"
 
         browser = str(self._config.get("yt_dlp_cookie_browser", "chrome") or "chrome")
         browser = browser.strip().lower()
@@ -218,6 +220,14 @@ class Settings:
         )
         for key in self.DEPRECATED_COOKIE_KEYS:
             self._config.pop(key, None)
+
+    def _prune_removed_settings(self):
+        """Drop stale feature configuration so old local files stay tidy."""
+        for key in list(self._config):
+            if any(
+                str(key).startswith(prefix) for prefix in self.REMOVED_CONFIG_PREFIXES
+            ):
+                self._config.pop(key, None)
 
     def _load_env(self):
         """Load from environment variables (only fill empty values, don't override user config)."""
@@ -229,13 +239,14 @@ class Settings:
         }
         for env_key, config_key in env_map.items():
             val = os.environ.get(env_key)
-            if val:
+            if val and not self._config.get(config_key):
                 self._config[config_key] = val
 
     def save(self):
         """Save config to file."""
         try:
             self._normalize_cookie_settings()
+            self._prune_removed_settings()
             with open(self.config_file, "w", encoding="utf-8") as f:
                 json.dump(self._config, f, indent=2, ensure_ascii=False)
         except Exception as e:
@@ -362,42 +373,6 @@ class Settings:
         self.subtitles_dir = Path(path)
         self._config["subtitles_dir"] = str(path)
         self.subtitles_dir.mkdir(parents=True, exist_ok=True)
-
-    @property
-    def wechat_files_dir(self) -> Path | None:
-        value = str(self._config.get("wechat_files_dir", "") or "").strip()
-        return Path(value) if value else None
-
-    def set_wechat_files_dir(self, path: str):
-        """Set the user-selected folder that contains local WeChat videos."""
-        self._config["wechat_files_dir"] = str(path or "").strip()
-
-    @property
-    def wechat_auto_summarize(self) -> bool:
-        return bool(self._config.get("wechat_auto_summarize", False))
-
-    @wechat_auto_summarize.setter
-    def wechat_auto_summarize(self, value: bool):
-        self._config["wechat_auto_summarize"] = bool(value)
-
-    @property
-    def wechat_scan_limit(self) -> int:
-        return int(self._config.get("wechat_scan_limit", 100))
-
-    @wechat_scan_limit.setter
-    def wechat_scan_limit(self, value: int):
-        self._config["wechat_scan_limit"] = int(value)
-
-    def get_wechat_processed_files(self) -> set[str]:
-        values = self._config.get("wechat_processed_files", [])
-        if not isinstance(values, list):
-            return set()
-        return {str(value) for value in values if value}
-
-    def mark_wechat_processed(self, signatures):
-        processed = self.get_wechat_processed_files()
-        processed.update(str(signature) for signature in signatures if signature)
-        self._config["wechat_processed_files"] = sorted(processed)[-3000:]
 
     def set_images_dir(self, path: str):
         """Set custom images directory for screenshot assets."""

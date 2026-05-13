@@ -44,8 +44,8 @@ class SettingsDialog(QDialog):
         for site_key, preset in COOKIE_SITE_PRESETS.items()
     }
     COOKIE_SOURCE_LABELS = {
-        "自动读取浏览器 Cookie（推荐）": "browser",
-        "手动粘贴 Cookie": "manual",
+        "手动粘贴 Cookie（推荐）": "manual",
+        "自动读取浏览器 Cookie": "browser",
     }
     COOKIE_BROWSER_LABELS = {
         "Chrome": "chrome",
@@ -346,24 +346,7 @@ class SettingsDialog(QDialog):
         sub_row.addWidget(sub_browse)
         form.addRow("字幕目录", sub_row)
 
-        wechat_row = QHBoxLayout()
-        self.wechat_dir_entry = QLineEdit()
-        self.wechat_dir_entry.setMinimumHeight(32)
-        wechat_row.addWidget(self.wechat_dir_entry)
-        wechat_browse = QPushButton("浏览")
-        wechat_browse.setObjectName("secondaryButton")
-        wechat_browse.setMinimumWidth(80)
-        wechat_browse.clicked.connect(self._browse_wechat_dir)
-        wechat_row.addWidget(wechat_browse)
-        form.addRow("微信文件目录", wechat_row)
-
         layout.addLayout(form)
-
-        self.wechat_auto_check = QCheckBox("自动总结微信新视频")
-        self.wechat_auto_check.setToolTip(
-            "开启后，主界面扫描到未处理过的新微信视频时会自动开始 ASR 和笔记生成。"
-        )
-        layout.addWidget(self.wechat_auto_check)
 
         path_hint = QLabel("图片目录会自动跟随笔记输出目录，无需单独设置。")
         path_hint.setObjectName("hintLabel")
@@ -583,18 +566,14 @@ class SettingsDialog(QDialog):
         # Path tab
         self.output_dir_entry.setText(str(self.settings.output_dir))
         self.subtitles_dir_entry.setText(str(self.settings.subtitles_dir))
-        wechat_dir = self.settings.get("wechat_files_dir", "")
-        self.wechat_dir_entry.setText(str(wechat_dir or ""))
-        self.wechat_auto_check.setChecked(
-            self.settings.get("wechat_auto_summarize", False)
-        )
+
 
         # Download auth tab
         self._cookie_site_values = self._normalized_site_cookie_values(
             self.settings.get("yt_dlp_site_cookies", {})
         )
         source_value = str(
-            self.settings.get("yt_dlp_cookie_source", "browser") or "browser"
+            self.settings.get("yt_dlp_cookie_source", "manual") or "manual"
         ).strip()
         source_label = next(
             (
@@ -602,7 +581,7 @@ class SettingsDialog(QDialog):
                 for label, value in self.COOKIE_SOURCE_LABELS.items()
                 if value == source_value
             ),
-            "自动读取浏览器 Cookie（推荐）",
+            "手动粘贴 Cookie（推荐）",
         )
         self.cookie_source_combo.blockSignals(True)
         self.cookie_source_combo.setCurrentText(source_label)
@@ -702,7 +681,7 @@ class SettingsDialog(QDialog):
 
     def _selected_cookie_source(self):
         return self.COOKIE_SOURCE_LABELS.get(
-            self.cookie_source_combo.currentText(), "browser"
+            self.cookie_source_combo.currentText(), "manual"
         )
 
     def _selected_cookie_browser(self):
@@ -749,16 +728,16 @@ class SettingsDialog(QDialog):
     def _update_cookie_hint(self):
         if self._selected_cookie_source() == "browser":
             self.cookie_hint_label.setText(
-                "推荐：程序会让 yt-dlp 直接读取所选浏览器的 Cookie，不在本软件里保存 Cookie 内容。"
-                "请先在该浏览器登录 B站 / YouTube；如果提示浏览器 Cookie 数据库被占用，"
-                "请先关闭浏览器后重试。"
+                "自动读取：软件会优先从所选浏览器的 Cookie 数据库复制一份离线副本读取，"
+                "Chrome / Edge 正常运行也可读取，不需要关闭浏览器。"
+                "若仍失败，请切换为“手动粘贴 Cookie”。"
             )
             return
 
         site_key = self._current_cookie_site or self._selected_cookie_site()
         preset = self.COOKIE_SITE_PRESETS.get(site_key, {})
         self.cookie_hint_label.setText(
-            "兜底方式：手动粘贴的 Cookie 会保存到本地配置文件，请只在自动读取失败时使用。"
+            "手动粘贴：Cookie 仅保存在本地配置文件里，仅用于对应网站的下载认证。"
             + preset.get("hint", "")
         )
 
@@ -781,15 +760,7 @@ class SettingsDialog(QDialog):
         if path:
             self.subtitles_dir_entry.setText(path)
 
-    def _browse_wechat_dir(self):
-        start_dir = self.settings.get("wechat_files_dir", "") or str(
-            Path.home() / "Documents"
-        )
-        path = QFileDialog.getExistingDirectory(
-            self, "选择微信文件目录", str(start_dir)
-        )
-        if path:
-            self.wechat_dir_entry.setText(path)
+
 
     def _test_api_connection(self):
         from src.summarizer.ai_summarizer import AISummarizer
@@ -900,8 +871,7 @@ class SettingsDialog(QDialog):
         # Paths
         self.settings.set_output_dir(self.output_dir_entry.text().strip())
         self.settings.set_subtitles_dir(self.subtitles_dir_entry.text().strip())
-        self.settings.set_wechat_files_dir(self.wechat_dir_entry.text().strip())
-        self.settings.wechat_auto_summarize = self.wechat_auto_check.isChecked()
+
 
         # Download auth
         self._store_current_cookie_site()

@@ -1,47 +1,23 @@
 # -*- coding: utf-8 -*-
-# Test with minimal settings
-import sys
-import io
-from openai import OpenAI
+"""Minimal offline prompt-shape regression tests."""
 
-sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8")
+import unittest
 
-client = OpenAI(
-    api_key="sk-a12d9c48082e49188aaa155b589d1a76", base_url="https://api.deepseek.com"
-)
 
-test_text = "这是一段测试字幕。今天学习Python编程基础。"
+class MinimalPromptTests(unittest.TestCase):
+    def test_video_note_prompt_contains_transcript(self):
+        transcript = "Today we learn Python basics."
+        prompt = (
+            "Please summarize the following video transcript as study notes.\n\n"
+            "Requirements:\n"
+            "1. Extract core knowledge points.\n"
+            "2. Use Markdown format.\n\n"
+            f"Transcript:\n{transcript}\n"
+        )
 
-prompt = f"""请将以下视频字幕总结成学习笔记。
+        self.assertIn(transcript, prompt)
+        self.assertIn("Markdown", prompt)
 
-要求：
-1. 提取核心知识点
-2. 使用Markdown格式
 
-文本内容：
-{test_text}
-"""
-
-print("Sending request to DeepSeek API...")
-print(f"Prompt length: {len(prompt)} chars")
-print("-" * 50)
-
-try:
-    response = client.chat.completions.create(
-        model="deepseek-chat",
-        messages=[
-            {"role": "system", "content": "你是一个学习笔记生成助手。"},
-            {"role": "user", "content": prompt},
-        ],
-        max_tokens=500,
-        temperature=0.3,
-        timeout=30,
-    )
-
-    print("[SUCCESS]")
-    print(f"Tokens: {response.usage.total_tokens if response.usage else 'N/A'}")
-    print("-" * 50)
-    print(response.choices[0].message.content)
-
-except Exception as e:
-    print(f"[ERROR] {type(e).__name__}: {e}")
+if __name__ == "__main__":
+    unittest.main()

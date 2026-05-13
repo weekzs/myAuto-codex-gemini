@@ -171,7 +171,7 @@ class AccountDialog(QDialog):
         self.login_password.returnPressed.connect(self._submit)
         self._add_field(layout, "密码", self.login_password)
 
-        tip = QLabel("登录状态会保存在本机；每次开始生成前都会联网校验账号状态。")
+        tip = QLabel("登录状态会保存在本机，并在后台自动维持，无需每次重新校验。")
         tip.setObjectName("hintLabel")
         tip.setWordWrap(True)
         layout.addWidget(tip)
